@@ -269,8 +269,13 @@ internal static class PSChat
         var shell = System.IO.Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
         var start = new System.Diagnostics.ProcessStartInfo(shell);
         start.UseShellExecute = false;
+        // pwsh can pass its own incompatible Security module to Windows PowerShell.
+        // Limit this child process to the inbox modules shipped with its host.
+        start.EnvironmentVariables["PSModulePath"] =
+            System.IO.Path.Combine(System.IO.Path.GetDirectoryName(shell), "Modules");
         start.EnvironmentVariables["PSCHAT_EXE"] = typeof(PSChat).Assembly.Location;
         start.Arguments = "-NoProfile -Command \""
+            + "Import-Module Microsoft.PowerShell.Security -ErrorAction Stop;"
             + "$assembly = [Reflection.Assembly]::LoadFile($env:PSCHAT_EXE);"
             + "$reader = [IO.StreamReader]::new($assembly.GetManifestResourceStream('Join.ps1'));"
             + "try { $source = $reader.ReadToEnd() } finally { $reader.Dispose() };"
