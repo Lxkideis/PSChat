@@ -1,0 +1,7 @@
+*.exe
+*.zip
+*.log
+*.pdb
+旧版/
+.env*
+.local/

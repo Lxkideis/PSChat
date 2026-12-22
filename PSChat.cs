@@ -1,0 +1,284 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Net;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+
+internal static class PSChat
+{
+    const string Help = "/invite 复制入房命令   /copy 复制邀请码   /code 查看邀请码   /clear 清屏   /quit 退出";
+    static string server = "https://ntfy.sh";
+    static Room room;
+    static Relay relay;
+    static string name;
+    static readonly string session = Guid.NewGuid().ToString("N");
+    static readonly HashSet<string> seen = new HashSet<string>();
+    static readonly Queue<string> history = new Queue<string>();
+    static readonly BlockingCollection<Tuple<string,string>> outgoing =
+        new BlockingCollection<Tuple<string,string>>(24);
+    static readonly object screen = new object();
+    static bool interactive, editing;
+    static string draft = "";
+    static DateTime lastHello;
+
+    static string Clean(string text)
+    {
+        // Do not let remote input move the cursor, issue terminal commands or reorder labels.
+        return Regex.Replace(text, @"[\p{Cc}\p{Zl}\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]", " ").Trim();
+    }
+
+    static void Wipe()
+    {
+        if (!editing) return;
+        Console.Write("\r" + new string(' ', Math.Max(0, Console.WindowWidth - 1)) + "\r");
+    }
+
+    static void Draw()
+    {
+        if (!editing) return;
+        // Keep a single input row, allowing two cells for each non-ASCII character.
+        int roomLeft = Console.WindowWidth - 7;
+        int start = draft.Length;
+        while (start > 0)
+        {
+            roomLeft -= draft[start - 1] < 128 ? 1 : 2;
+            if (roomLeft < 0) break;
+            start--;
+        }
+        if (start < draft.Length && Char.IsLowSurrogate(draft[start])) start++;
+        Console.ForegroundColor = ConsoleColor.Green;
+        Console.Write(start > 0 ? "> ... " : "> ");
+        Console.ResetColor();
+        Console.Write(draft.Substring(start));
+    }
+
+    static void Print(string line, ConsoleColor color)
+    {
+        lock (screen)
+        {
+            Wipe();
+            if (interactive) Console.ForegroundColor = color;
+            Console.WriteLine(line);
+            if (interactive) Console.ResetColor();
+            Draw();
+        }
+    }
+
+    static void Info(string line) { Print("  · " + line, ConsoleColor.Cyan); }
+    static void Warn(string line) { Print("  ! " + line, ConsoleColor.Yellow); }
+    static void Chat(string who, string text, bool mine)
+    {
+        Print(DateTime.Now.ToString("HH:mm") + "  " + who + "  >  " + text,
+            mine ? ConsoleColor.Green : ConsoleColor.White);
+    }
+
+    static string ReadMessage()
+    {
+        if (!interactive) return Console.ReadLine();
+        lock (screen) { editing = true; Draw(); }
+        while (true)
+        {
+            var key = Console.ReadKey(true);
+            lock (screen)
+            {
+                if (key.Key == ConsoleKey.Enter || key.KeyChar == '\r')
+                {
+                    Wipe();
+                    editing = false;
+                    var result = draft;
+                    draft = "";
+                    return result;
+                }
+                if (key.Key == ConsoleKey.Escape) draft = "";
+                else if (key.Key == ConsoleKey.Backspace && draft.Length > 0)
+                {
+                    int[] elements = StringInfo.ParseCombiningCharacters(draft);
+                    draft = draft.Substring(0, elements[elements.Length - 1]);
+                }
+                else if (!Char.IsControl(key.KeyChar))
+                {
+                    if (draft.Length >= 4096)
+                    {
+                        Warn("输入过长。按 Esc 清空，再拆成几条发送。");
+                        continue;
+                    }
+                    draft += key.KeyChar;
+                }
+                else continue;
+                // KeyAvailable can discard Alt-key records used for surrogate pairs in ConPTY.
+                if (!Char.IsHighSurrogate(key.KeyChar)) { Wipe(); Draw(); }
+            }
+        }
+    }
+
+    static bool QueueSend(string kind, string text)
+    {
+        try { return outgoing.TryAdd(Tuple.Create(kind, text)); }
+        catch (InvalidOperationException) { return false; }
+    }
+
+    static void SendLoop()
+    {
+        foreach (var msg in outgoing.GetConsumingEnumerable())
+        {
+            string raw = String.Join("\n", session, Guid.NewGuid().ToString("N"), msg.Item1, name, msg.Item2);
+            string err = relay.Post(room.Seal(raw));
+            if (err != null)
+            {
+                Warn(err + (msg.Item1 == "say" ? "，发送未确认：" + msg.Item2 : "，上线提示未确认。"));
+            }
+            else if (msg.Item1 == "say") Chat("我", msg.Item2, true);
+        }
+    }
+
+    static void Receive(string wire)
+    {
+        var plain = room.Open(wire);
+        if (plain == null) return;
+        string[] p = plain.Split('\n');
+        if (p.Length != 5 || p[0] == session || p[0].Length != 32 || p[1].Length != 32) return;
+        if (!seen.Add(p[1])) return;
+        history.Enqueue(p[1]);
+        if (history.Count > 2048) seen.Remove(history.Dequeue());
+        var who = Clean(p[3]);
+        if (who.Length == 0 || who.Length > 24) return;
+        if (who == name || who == "我") who += "（对方）";
+        if (p[2] == "say") Chat(who, Clean(p[4]), false);
+        else if (p[2] == "hello")
+        {
+            Info(who + " 加入了房间");
+            if ((DateTime.UtcNow - lastHello).TotalSeconds > 3)
+            {
+                lastHello = DateTime.UtcNow;
+                QueueSend("here", p[0]);
+            }
+        }
+        else if (p[2] == "here" && p[4] == session) Info(who + " 也在房间里");
+    }
+
+    static void Connected()
+    {
+        Info("已连接中转。好友上线后再发消息，绿色表示中转已接收。");
+        QueueSend("hello", "");
+    }
+
+    static void CopyCode()
+    {
+        try { Clipboard.SetText(room.Invite); Info("邀请码已复制，请私下发给好友。"); }
+        catch (Exception) { Warn("无法写入剪贴板。输入 /code 查看邀请码。"); }
+    }
+
+    static void CopyCommand()
+    {
+        try
+        {
+            Clipboard.SetText(room.GuestCommand(server));
+            Info("入房命令已复制。请私发给好友，整行粘贴到 PowerShell，回车后输入昵称。");
+            Info("命令含房间密钥，可能留在剪贴板和命令历史中。");
+        }
+        catch (Exception) { Warn("无法写入剪贴板。输入 /command 显示整行命令，仅供私发。"); }
+    }
+
+    static bool Setup()
+    {
+        while (true)
+        {
+            Console.Write("  你的昵称 > ");
+            string input = Console.ReadLine();
+            if (input == null) return false;
+            name = Clean(input);
+            if (name.Length >= 1 && name.Length <= 24 && name != "我") break;
+            Warn("请输入 1 到 24 个字符的昵称，避开“我”。");
+        }
+        while (true)
+        {
+            Console.Write("  粘贴邀请码加入，直接回车新建房间 > ");
+            string input = Console.ReadLine();
+            if (input == null) return false;
+            input = input.Trim();
+            if (input == "")
+            {
+                room = Room.Create();
+                Info("邀请码  " + room.Invite);
+                Info("输入 /invite 复制免下载入房命令。仅私发给好友。");
+                break;
+            }
+            room = Room.Parse(input);
+            if (room != null) break;
+            Warn("邀请码有误，请粘贴完整的 40 位邀请码，区分大小写。");
+        }
+        return true;
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        interactive = !Console.IsInputRedirected && !Console.IsOutputRedirected;
+        if (Console.IsInputRedirected) Console.InputEncoding = new UTF8Encoding(false);
+        Console.OutputEncoding = Console.IsOutputRedirected ? (Encoding)new UTF8Encoding(false) : Encoding.Unicode;
+        if (args.Length != 0)
+        {
+            Uri uri;
+            if (args.Length != 2 || args[0] != "--server" ||
+                !Uri.TryCreate(args[1], UriKind.Absolute, out uri) || uri.Scheme != "https" ||
+                uri.UserInfo != "" || uri.PathAndQuery != "/" || uri.Fragment != "")
+            {
+                Console.WriteLine("用法  .\\PSChat.exe  [--server https://ntfy.example.com]");
+                return args.Length == 1 && args[0] == "--help" ? 0 : 1;
+            }
+            server = uri.GetLeftPart(UriPartial.Authority);
+            if (!Regex.IsMatch(server, @"\Ahttps://[A-Za-z0-9.:\[\]-]+\z")) {
+                Console.WriteLine("请使用 HTTPS 地址和 ASCII 域名。");
+                return 1;
+            }
+        }
+        Print("\n  PSChat   /   小窗聊天", ConsoleColor.Green);
+        Info("通过 " + server + " 中转加密消息，仅在线接收。");
+        if (!Setup()) return 0;
+        Info(Help);
+        Info("正在连接房间 " + room.Topic.Substring(5, 6) + " …");
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+        ServicePointManager.DefaultConnectionLimit = 8;
+        ServicePointManager.Expect100Continue = false;
+        relay = new Relay(server + "/" + room.Topic, Warn, Receive, Connected);
+        var sender = new Thread(SendLoop) { IsBackground = true };
+        sender.Start();
+        new Thread(relay.Listen) { IsBackground = true }.Start();
+        while (true)
+        {
+            var input = ReadMessage();
+            if (input == null) break;
+            string text = Clean(input);
+            if (text == "") continue;
+            if (text == "/quit" || text == "/q") break;
+            if (text == "/help") { Info(Help); continue; }
+            if (text == "/invite") { CopyCommand(); continue; }
+            if (text == "/command") { Print(room.GuestCommand(server), ConsoleColor.Yellow); continue; }
+            if (text == "/copy") { CopyCode(); continue; }
+            if (text == "/code") { Info("邀请码  " + room.Invite); continue; }
+            if (text == "/clear") { lock (screen) { if (interactive) Console.Clear(); } continue; }
+            if (text.StartsWith("//")) text = text.Substring(1);
+            else if (text.StartsWith("/")) { Warn("未知命令。输入 /help 查看，发斜杠请用 // 开头。"); continue; }
+            if (text.Contains(room.Invite) || text.Contains(room.Topic)) { Warn("请通过其他私密渠道分享邀请。"); continue; }
+            if (Encoding.UTF8.GetByteCount(text) > 2600)
+            {
+                Warn("单条消息最多 2600 个 UTF-8 字节，请拆开发送。");
+                if (interactive) draft = text;
+                continue;
+            }
+            if (!relay.Online || !QueueSend("say", text))
+            {
+                Warn("尚未连上或发送队列已满，消息未发出。请稍后按回车重试。");
+                if (interactive) draft = text;
+            }
+        }
+        outgoing.CompleteAdding();
+        if (!sender.Join(5000)) Warn("仍有发送结果未确认。");
+        Info("已退出房间。");
+        return 0;
+    }
+}
