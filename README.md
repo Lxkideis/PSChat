@@ -8,10 +8,10 @@
 
 ## 快速开始
 
-房主和朋友都在 Windows 的 PowerShell 终端运行这条命令。它通过 is.gd 从 GitHub 读取并立即执行[固定版本的脚本](https://github.com/Lxkideis/PSChat/blob/95624b32d4ee771198750a9b2a7e7ad17a65c721/src/powershell/PSChat.ps1)。请先核对拼写和来源，只执行你信任的代码。
+房主和朋友都在 Windows 的 PowerShell 终端运行这条命令。它通过 is.gd 从 GitHub 读取并立即执行[固定版本的脚本](https://github.com/Lxkideis/PSChat/blob/0aaff42bb3c186fda68acbde9bf118271de6d38b/src/powershell/PSChat.ps1)。请先核对拼写和来源，只执行你信任的代码。
 
 ```powershell
-irm https://is.gd/psjoy|iex
+irm https://is.gd/pswss|iex
 ```
 
 | 选项 | 操作 |
@@ -21,6 +21,7 @@ irm https://is.gd/psjoy|iex
 | **3 直连建房** | 选房主的局域网或虚拟组网 IPv4，按原流程建房，将 IP 和六位码私发给朋友。 |
 | **4 直连加入** | 输入房主发来的 IP 和六位码。 |
 | **5 自建 HTTPS 中转** | 双方填同一台自建 ntfy 服务的 HTTPS 地址，再选择创建或加入。 |
+| **A 导入私人授权** | 仅首次使用时，粘贴部署者私发的授权。确认菜单显示“私人云中转”，再选 1 或 2。 |
 | **Q 退出** | 回到 PowerShell。 |
 
 聊天时，按回车发送，`/name 小林` 改名，`/clear` 清屏，`/q` 退出。看到 PowerShell 提示符后，输入的文字将被当作命令执行。
@@ -28,8 +29,14 @@ irm https://is.gd/psjoy|iex
 **不使用短链时**，双方可以改用 GitHub 直连命令。两种入口打开同一份脚本。
 
 ```powershell
-irm https://raw.githubusercontent.com/Lxkideis/PSChat/95624b32d4ee771198750a9b2a7e7ad17a65c721/src/powershell/PSChat.ps1|iex
+irm https://raw.githubusercontent.com/Lxkideis/PSChat/0aaff42bb3c186fda68acbde9bf118271de6d38b/src/powershell/PSChat.ps1|iex
 ```
+
+## 私人 Cloudflare 房间
+
+想要异地使用同一条启动命令、又不想开放自己的中转额度，可以[部署私人中转](docs/private.md)。**公开源码不含任何维护者的中转地址或访问凭据**。未配置时，选项 1、2 使用公共服务。
+
+部署者用 `/friend 1` 给第一位好友复制独立授权。好友首次选 `A` 导入后，日常只需要启动命令和六位码。不要公开授权。每个编号都能单独替换。Cloudflare 免费套餐仍有用量上限。
 
 ## 想长时间聊天或玩游戏
 
@@ -52,7 +59,7 @@ irm https://raw.githubusercontent.com/Lxkideis/PSChat/95624b32d4ee771198750a9b2a
 | `/head` 我是谁 | 每人看得到别人的词。用 `/ask 我能吃吗？` 互相提问，`/yes`、`/no` 回答，用 `/guess 西瓜` 猜自己头顶的词。 |
 | `/soup 小林` 海龟汤 | 房主指定小林主持，自己也能猜。省略昵称则房主主持。用 `/ask` 提问、`/guess` 提交推理，主持人用 `/correct` 判定猜中。 |
 
-房主用 `/stop` 结束本局。建议大家使用同一条新版命令。旧版 psfun 仅支持前三款游戏。正常退出请用 `/q`，直接关窗或断网时，名单可能延迟约 21 分钟更新。房主可用 `/check` 主动核对，约半分钟后更新。
+房主用 `/stop` 结束本局，成员用 `/stop` 退出本局并继续聊天。即使发送失败，本机也能退出。建议大家使用同一条新版命令。旧入口 psjoy 不支持私人中转和离线退出修复。正常退出请用 `/q`，直接关窗或断网时，名单可能延迟约 21 分钟更新。房主可用 `/check` 主动核对，约半分钟后更新。
 
 ## 谁能进房
 

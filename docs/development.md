@@ -41,6 +41,10 @@ Get-Content -Raw -Encoding UTF8 .\src\powershell\PSChat.ps1 | Invoke-Expression
 
 运行 `.\tests\Test-Direct.ps1` 会临时在 127.0.0.1 的 TCP 37621 端口启动同一套直连转发器。先验证免审批和手动审批的六位码密钥交接，再连续转发 300 条数据并逐条核对两位接收者的顺序。测试结束自动关闭，不占用公共额度。
 
+## 私人 WebSocket 中转
+
+[部署说明](private.md)涵盖新建与更换授权。用 `node --test tests/worker.test.mjs` 检查空名单、未授权请求、房间隔离入口、无效消息和撤销逻辑。使用模拟对象，不需要账号。用 `.\tests\Test-Direct.ps1 -PrivateRelay` 在自己的云中转上测试 WebSocket 和两种审批流程。仅使用本机已加密的授权，不输出授权。
+
 ## 联网测试
 
 测试会创建临时房间、启动本机客户端并使用 ntfy.sh 的消息额度。仅在合成测试房间运行。审批测试会自动批准测试请求。
