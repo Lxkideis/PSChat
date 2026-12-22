@@ -2,6 +2,16 @@
 
 在 Windows 10 或 11 上使用 .NET Framework 4.8，从仓库根目录运行命令。工具使用系统自带的 C# 编译器，运行聊天客户端无需安装 .NET SDK。
 
+## 直接运行 PowerShell 版
+
+在两个独立终端中分别运行下方命令。显式指定 UTF-8 可兼容 Windows PowerShell 5.1。请先检查本地源码。
+
+```powershell
+Get-Content -Raw -Encoding UTF8 .\src\powershell\PSChat.ps1 | Invoke-Expression
+```
+
+一个窗口选 1 创建，另一个选 2 输入六位码。测试时先用免审批模式收发中文消息，再由房主输入 `/mode approve`，用新码重新加入并核对编号。README 中的展示图来自两份真实的 PowerShell 伪终端会话，用 xterm.js 解析实际终端输出后并排渲染。示例对话不包含个人聊天记录或邀请码。
+
 ## 编译与打包
 
 ```powershell
@@ -19,7 +29,7 @@
 | [Gate.cs](../src/host/Gate.cs) | 六位码、时限、审批和密钥分发 |
 | [Relay.cs](../src/host/Relay.cs) | 中转服务的订阅、发布和连接管理 |
 | [Room.cs](../src/host/Room.cs) | 房间密钥、消息封装和访客命令生成 |
-| [Join.ps1](../src/guest/Join.ps1) | 独立访客脚本，也是备用长命令的来源 |
+| [PSChat.ps1](../src/powershell/PSChat.ps1) | 统一的建房和入房脚本，也是备用长命令的来源 |
 
 ## 联网测试
 
@@ -42,11 +52,11 @@
 .\tests\Test-Guest.ps1 -Inline
 ```
 
-前一条使用本地访客源码。两条带 `-Prompt` 的命令会测试短链，最后两条分别测试专属命令和备用长命令。六位码由测试脚本自动填写。进入房间后输入 `/name Guest`，若先询问昵称则填写 `Guest`。发送一条测试消息，确认收到 `echo OK` 后输入 `/q`。
+第一条使用本地 PowerShell 源码。两条带 `-Prompt` 的命令会测试短链，最后两条分别测试专属命令和备用长命令。六位码由测试脚本自动填写。进入房间后输入 `/name Guest`，若先询问昵称则填写 `Guest`。发送一条测试消息，确认收到 `echo OK` 后输入 `/q`。
 
-## 更新访客版本
+## 更新统一入口
 
-1. 编辑 `src/guest/Join.ps1`，保留内嵌段的起止注释。编译时整份文件作为资源嵌入 exe。生成备用命令时只取标记之间的内容。
+1. 编辑 `src/powershell/PSChat.ps1`，保留内嵌段的起止注释。编译时整份文件作为资源嵌入 exe。生成备用命令时只取标记之间的内容。
 2. 构建并运行本地访客与备用命令测试。公开访客脚本后，用指向完整提交 ID 的 GitHub 原始文件地址核对内容。
 3. 为新版本创建独立短链，同时更新 `Room.cs`、访客测试及说明中的链接。旧短链指向旧提交，不会随主分支变化。
 4. 重新构建，验证两个入房模式及线上入口，运行打包脚本。不要提交邀请码、聊天记录或本地编译产物。

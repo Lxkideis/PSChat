@@ -29,15 +29,15 @@ try {
     } until ($command -and (!$Prompt -or $testInvite))
     $line = $command
     if (!$Inline) {
-        $url = 'https://raw.githubusercontent.com/Lxkideis/PSChat/60d19c1dedaa42c497f72dacd0ae00a9eddafcc8/src/guest/Join.ps1'
+        $url = 'https://raw.githubusercontent.com/Lxkideis/PSChat/a491133059c51fa44556740403313b1e7c30e944/src/powershell/PSChat.ps1'
         $expected = "'|%{irm $url|iex}"
         if ($Prompt) {
-            $url = 'https://is.gd/psgo6'
+            $url = 'https://is.gd/psduo'
             if ($line -cne "irm $url|iex" -or $line.Length -ne 27) { throw 'Unexpected short command' }
         } elseif (!$line.EndsWith($expected) -or $line.Length -ne 23+$expected.Length -or $line.Substring(0,23) -cnotmatch "^'[a-zA-Z0-9_-]{22}$") {
             throw 'Unexpected command'
         }
-        $local = [IO.File]::ReadAllText((Join-Path $root 'src\guest\Join.ps1'))
+        $local = [IO.File]::ReadAllText((Join-Path $root 'src\powershell\PSChat.ps1'))
         if (!$LocalGuest) {
             $remote = Invoke-RestMethod -Uri $url -TimeoutSec 20
             if ($remote -cne $local.Replace("`r`n","`n")) { throw 'Public script differs from checked-in copy' }
@@ -45,12 +45,13 @@ try {
         if ($Prompt) {
             # Supply the invitation locally instead of echoing the room secret.
             function Read-Host($Prompt) {
-                if ($Prompt -like 'PSChat invite*') { return $testInvite }
+                if ($Prompt.Trim() -match '^\u8bf7\u9009\u62e9$') { return '2' }
+                if ($Prompt.Trim() -match '^\u516d\u4f4d\u9080\u8bf7\u7801') { return $testInvite }
                 Microsoft.PowerShell.Utility\Read-Host -Prompt $Prompt
             }
         }
     } else {
-        $template = Get-Content -LiteralPath (Join-Path $root 'src\guest\Join.ps1') -Encoding UTF8
+        $template = Get-Content -LiteralPath (Join-Path $root 'src\powershell\PSChat.ps1') -Encoding UTF8
         $expected = ''
         $inside = $false
         foreach ($row in $template) {

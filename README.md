@@ -1,49 +1,43 @@
 # PSChat
 
-在 Windows 终端里和朋友聊天。房主可以用六位码开放房间，也可以逐个批准访客。朋友只需要 Windows PowerShell 5.1 或 PowerShell 7。
+在 Windows PowerShell 5.1 或 PowerShell 7 里创建和加入聊天室。双方使用同一条命令，无需安装客户端或手动下载文件。
 
-## 房主建房
+![同一间聊天室的两个真实 PowerShell 会话，左侧为房主，右侧为成员](docs/images/chat.png)
 
-1. [从源码构建](#从源码构建)后，运行 `PSChat.exe`，输入昵称，在邀请码处直接回车。
-2. 选择入房模式。按回车使用免审批模式，输入 `2` 开启审批。
-3. 等待显示六位邀请码。输入 `/invite` 复制访客命令，输入 `/copy` 复制六位码，分别私发给朋友。
+*实测会话回放。左侧为 Windows PowerShell 5.1，右侧为 PowerShell 7。图片由两个终端的实际输出并排渲染，使用示例昵称和对话，测试邀请已关闭。*
 
-| 入房方式 | 朋友输入六位码后 | 有效期 |
-| --- | --- | --- |
-| 免审批（默认） | 自动进入，分配临时昵称 | 30 分钟，房主需在线 |
-| 需要审批 | 双方核对屏幕上的申请编号，房主输入 `/ok` | 房主在线期间有效，每次申请等待 90 秒 |
+## 快速开始
 
-在聊天中输入 `/mode auto` 或 `/mode approve` 切换。切换模式会换码。输入 `/renew` 主动换码，`/close` 停用六位码。现有成员可以继续聊天。
-
-## 朋友加入
-
-确认来源可信后，将以下命令输入 PowerShell。它经 is.gd 跳转到 GitHub，立即执行下载的[访客脚本](https://github.com/Lxkideis/PSChat/blob/60d19c1dedaa42c497f72dacd0ae00a9eddafcc8/src/guest/Join.ps1)。如不使用短链，向房主要 `/github` 显示的直连命令。
+房主和朋友都在 Windows 的 PowerShell 终端运行这条命令。它通过 is.gd 从 GitHub 读取并立即执行[固定版本的脚本](https://github.com/Lxkideis/PSChat/blob/a491133059c51fa44556740403313b1e7c30e944/src/powershell/PSChat.ps1)。请先核对拼写和来源，只执行你信任的代码。
 
 ```powershell
-irm https://is.gd/psgo6|iex
+irm https://is.gd/psduo|iex
 ```
 
-输入六位数字，保留开头的零。看到“已加入房间”后，回车发送，`/name 小林` 改名，`/q` 退出。请用本页的新版入口，旧版会显示不同的入房提示。
-
-**请私发邀请码。** 免审批模式下，知道或猜中有效六位码的人都能加入。短码可能重号，中转服务能看到它。长期密钥和专属命令可以直接进入房间。切换模式、关闭邀请和换码都不会撤销已发出的长期密钥。若有陌生人进入，请新建房间。
-
-[命令、隐私与常见问题](docs/usage.md) · [构建与测试](docs/development.md)
-
-## 从源码构建
-
-在装有 .NET Framework 4.8 的 Windows 10 或 11 上，在仓库根目录的 PowerShell 中运行以下命令。
-
-```powershell
-.\scripts\Build.ps1
-.\PSChat.exe
-```
-
-## 文件导航
-
-| 目录 | 内容 |
+| 选项 | 操作 |
 | --- | --- |
-| [src/host](src/host) | 终端客户端、房间密钥、六位码和网络中转 |
-| [src/guest](src/guest) | PowerShell 访客脚本，同时用于生成备用命令 |
-| [scripts](scripts) | 编译和打包 |
-| [tests](tests) | 多客户端和访客交互测试 |
-| [docs](docs) | 使用指南和开发说明 |
+| **1 创建聊天室** | 按回车选择免审批，或输入 `2` 开启审批。输入昵称，等待显示六位邀请码，输入 `/copy` 复制后私发给朋友。 |
+| **2 加入聊天室** | 输入六位数字，保留开头的零。免审批时直接进入，审批模式下请与房主核对申请编号。 |
+| **Q 退出** | 回到 PowerShell。 |
+
+聊天时，按回车发送，`/name 小林` 改名，`/clear` 清屏，`/q` 退出。看到 PowerShell 提示符后，输入的文字将被当作命令执行。
+
+**不使用短链时**，双方可以改用 GitHub 直连命令。两种入口打开同一份脚本。
+
+```powershell
+irm https://raw.githubusercontent.com/Lxkideis/PSChat/a491133059c51fa44556740403313b1e7c30e944/src/powershell/PSChat.ps1|iex
+```
+
+## 谁能进房
+
+- **默认免审批**。六位码有效期 30 分钟，知道或猜中有效码的人都能加入。房主输入 `/renew` 换码，`/close` 停用邀请。
+- **需要审批**。通过私聊或电话核对 8 位申请编号，在 90 秒内输入 `/ok` 放行。多人同时申请时用 `/ok 申请编号`。
+- 用 `/mode auto` 或 `/mode approve` 切换模式。切换会换码，已加入的成员可以继续聊天。六位码需要房主在线，停用六位码不会撤销长期密钥。请勿公开密钥和专属命令。
+
+聊天通过 ntfy.sh 中转。双方需同时在线。脚本在本机加密消息，中转能看到网络地址、流量和六位码。此工具适合日常闲聊。
+
+## 文档和源码
+
+- [使用指南](docs/usage.md) · [开发、测试和打包](docs/development.md)
+- [统一 PowerShell 脚本](src/powershell/PSChat.ps1) · [可选的 Windows 客户端](src/host)
+- [构建脚本](scripts) · [联网测试](tests)
