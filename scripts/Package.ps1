@@ -6,7 +6,7 @@ $files = @(
     'PSChat.exe', 'README.md', 'docs/usage.md', 'docs/development.md', 'docs/images/chat.png',
     'scripts/Build.ps1', 'scripts/Package.ps1',
     'src/host/PSChat.cs', 'src/host/Room.cs', 'src/host/Gate.cs', 'src/host/Relay.cs',
-    'src/powershell/PSChat.ps1', 'tests/Test-Guest.ps1', 'tests/Test-Online.ps1', 'tests/Test-Social.ps1'
+    'src/powershell/PSChat.ps1', 'tests/Test-Guest.ps1', 'tests/Test-Online.ps1', 'tests/Test-Social.ps1', 'tests/Test-Direct.ps1'
 )
 Push-Location -LiteralPath $root
 try {

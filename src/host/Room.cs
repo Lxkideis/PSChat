@@ -6,8 +6,8 @@ using System.Text;
 internal sealed class Room
 {
     internal readonly string Invite, Topic, Secret;
-    internal const string ShortLauncher = "irm https://is.gd/psfun|iex";
-    internal const string Launcher = "irm https://raw.githubusercontent.com/Lxkideis/PSChat/05cc6c9f73cb82bd6b40de4fcb14220466801468/src/powershell/PSChat.ps1|iex";
+    internal const string ShortLauncher = "irm https://is.gd/psjoy|iex";
+    internal const string Launcher = "irm https://raw.githubusercontent.com/Lxkideis/PSChat/95624b32d4ee771198750a9b2a7e7ad17a65c721/src/powershell/PSChat.ps1|iex";
     readonly byte[] enc, mac;
 
     static byte[] Tag(byte[] key, byte[] bytes)
