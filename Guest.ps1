@@ -61,7 +61,7 @@
                 [Console]::WriteLine()
                 if($line -in '/q','/quit'){break}
                 if($line.Trim()){
-                    if($utf.GetByteCount($line) -le 2600 -and !$line.Contains($key)){SendChat say $line}else{Write-Warning '消息过长或含密钥'}
+                    if($utf.GetByteCount($line) -le 2600 -and !$line.Contains($key) -and $line -notmatch 'PS[12]-[\w-]{26}|[\w-]{22}''\|%\{irm'){SendChat say $line}else{Write-Warning '消息过长或含密钥'}
                 }
                 $line=''
             }elseif($k.Key -in 'Backspace','Escape' -and $line.Length){
