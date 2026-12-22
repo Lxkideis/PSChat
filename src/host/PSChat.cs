@@ -10,8 +10,8 @@ using System.Windows.Forms;
 
 internal static class PSChat
 {
-    const string Help = "/invite 短命令   /copy 六位码   /code 查看   /ok 批准   /key 长码   /quit 退出";
-    static Gate gate;
+    const string Help = "/invite 短命令   /copy 六位码   /code 查看   /mode 模式   /renew 换码   /quit 退出";
+    static volatile Gate gate;
     static string pin;
     static string server = "https://ntfy.sh";
     static Room room;
@@ -170,8 +170,34 @@ internal static class PSChat
 
     static void CopyCode()
     {
+        if (gate == null) { Info("请向房主索取当前邀请码。"); return; }
+        if (!gate.Active) { gate.Show(); return; }
         try { Clipboard.SetText(pin); Info("六位邀请码已复制，请私下发给好友。"); }
         catch (Exception) { Warn("无法写入剪贴板。输入 /code 查看邀请码。"); }
+    }
+
+    static void StartGate(bool approval)
+    {
+        if (gate != null) gate.Stop();
+        gate = new Gate(server, room, Info, approval, pin);
+        pin = gate.Pin;
+        gate.Start();
+    }
+
+    static bool ChooseMode()
+    {
+        while (true)
+        {
+            Console.WriteLine("  1  免审批（默认）  知道或猜中六位码即可加入，30 分钟有效");
+            Console.WriteLine("  2  需要审批        核对后由房主输入 /ok 放行");
+            Console.Write("  入房模式 [1/2] > ");
+            string choice = Console.ReadLine();
+            if (choice == null) return false;
+            choice = choice.Trim();
+            if (choice != "" && choice != "1" && choice != "2") continue;
+            StartGate(choice == "2");
+            return true;
+        }
     }
 
     static void CopyLauncher()
@@ -225,7 +251,7 @@ internal static class PSChat
             if (Regex.IsMatch(input, @"\A[0-9]{6}\z"))
             {
                 room = Gate.Join(server, input, Info);
-                if (room == null) { Warn("未收到批准，请核对六位码和房主在线状态后重试。"); continue; }
+                if (room == null) { Warn("未能加入，请检查邀请码是否有效、房主是否在线。"); continue; }
                 pin = input;
                 break;
             }
@@ -266,12 +292,10 @@ internal static class PSChat
         if (!Setup()) return 0;
         if (pin == null)
         {
-            gate = new Gate(server, room, Info);
-            pin = gate.Pin;
+            if (!ChooseMode()) return 0;
             Info(server == "https://ntfy.sh" ? "用 /invite 复制新版短命令，再用 /copy 私发六位邀请码。" : "使用相同中转的客户端可输入六位码；命令行访客请用 /long。");
-            gate.Start();
         }
-        Info(Help);
+        Info(gate == null ? "回车发送，/quit 退出。" : Help);
         Info("正在连接房间 " + room.Topic.Substring(5, 6) + " …");
         relay = new Relay(server + "/" + room.Topic, Warn, Receive, Connected);
         var sender = new Thread(SendLoop) { IsBackground = true };
@@ -284,7 +308,27 @@ internal static class PSChat
             string text = Clean(input);
             if (text == "") continue;
             if (text == "/quit" || text == "/q") break;
-            if (text == "/help") { Info(Help); continue; }
+            if (text == "/help") {
+                if (gate != null) { Info(Help); Info("/mode auto 免审批   /mode approve 需审批   /ok 批准   /close 停用六位码"); }
+                Info("/clear 清屏   /quit 退出"); continue;
+            }
+            if (text == "/clear") { lock (screen) { if (interactive) Console.Clear(); } continue; }
+            if (gate == null && text.StartsWith("/") && !text.StartsWith("//"))
+            { Warn("请让房主管理邀请。输入 /help 查看可用命令。"); continue; }
+            if (text == "/mode" || text == "/code")
+            {
+                gate.Show();
+                if (text == "/mode") Info("/mode auto 免审批   /mode approve 需审批   切换会更换六位码。");
+                continue;
+            }
+            if (text == "/mode auto" || text == "/mode approve" || text == "/renew")
+            {
+                bool approval = text == "/renew" ? gate.Approval : text == "/mode approve";
+                if (text != "/renew" && gate.Active && approval == gate.Approval) gate.Show();
+                else { StartGate(approval); Info("旧码已停用，正在生成新邀请码…"); }
+                continue;
+            }
+            if (text == "/close") { gate.Stop(); Info("六位码已停用，现有聊天不受影响。"); continue; }
             if (text == "/invite" && server == "https://ntfy.sh") { CopyLauncher(); continue; }
             if (text == "/invite" || text == "/direct" || text == "/long") { CopyCommand(text == "/long"); continue; }
             if (text == "/launcher" && server == "https://ntfy.sh") { Print(Room.ShortLauncher, ConsoleColor.Cyan); continue; }
@@ -292,15 +336,13 @@ internal static class PSChat
             if (text == "/inline") { Print(room.GuestCommand(server, true), ConsoleColor.Yellow); continue; }
             if (text == "/command") { Print(room.GuestCommand(server), ConsoleColor.Yellow); continue; }
             if (text == "/copy") { CopyCode(); continue; }
-            if (text == "/code") { Info("六位邀请码  " + pin); continue; }
             if (text == "/key") { Info("长期密钥（可直接入房，请保密）  " + room.Invite); continue; }
             if (text == "/ok" || text.StartsWith("/ok "))
             {
-                if (gate == null) Warn("请让发起邀请的房主批准。");
+                if (!gate.Active || !gate.Approval) Warn("当前没有开启审批。");
                 else gate.Allow(text.Substring(3).Trim().ToUpperInvariant());
                 continue;
             }
-            if (text == "/clear") { lock (screen) { if (interactive) Console.Clear(); } continue; }
             if (text.StartsWith("//")) text = text.Substring(1);
             else if (text.StartsWith("/")) { Warn("未知命令。输入 /help 查看，发斜杠请用 // 开头。"); continue; }
             if (text.Contains(room.Secret) || text.Contains(room.Topic) || text == pin) { Warn("请通过其他私密渠道分享邀请。"); continue; }
@@ -316,6 +358,7 @@ internal static class PSChat
                 if (interactive) draft = text;
             }
         }
+        if (gate != null) gate.Stop();
         outgoing.CompleteAdding();
         if (!sender.Join(5000)) Warn("仍有发送结果未确认。");
         Info("已退出房间。");

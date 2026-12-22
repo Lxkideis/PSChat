@@ -1,11 +1,12 @@
 # Interactive test. Run in a Windows PowerShell or pwsh terminal.
-# Use "Guest" as nickname. Send one message, wait for the echo, then type /q.
-param([switch]$Inline,[switch]$Prompt,[switch]$LocalGuest)
+# Use "Guest" as nickname or /name Guest. Send a message, wait for echo and type /q.
+param([switch]$Inline,[switch]$Prompt,[switch]$LocalGuest,[switch]$Approve)
 if ($LocalGuest) { $Prompt = $true }
+$root = Split-Path -Parent $PSScriptRoot
 $ErrorActionPreference = 'Stop'
 $encoding = [Text.UTF8Encoding]::new($false)
 $start = [Diagnostics.ProcessStartInfo]::new()
-$start.FileName = Join-Path $PSScriptRoot 'PSChat.exe'
+$start.FileName = Join-Path $root 'PSChat.exe'
 $start.UseShellExecute = $false
 $start.CreateNoWindow = $true
 $start.RedirectStandardInput = $true
@@ -16,6 +17,7 @@ $worker = [powershell]::Create()
 try {
     $process.StandardInput.WriteLine("Host")
     $process.StandardInput.WriteLine("")
+    $process.StandardInput.WriteLine($(if ($Approve) {'2'} else {''}))
     if ($Inline) { $process.StandardInput.WriteLine("/inline") }
     elseif ($Prompt) { $process.StandardInput.WriteLine("/launcher") }
     else { $process.StandardInput.WriteLine("/command") }
@@ -27,15 +29,15 @@ try {
     } until ($command -and (!$Prompt -or $testInvite))
     $line = $command
     if (!$Inline) {
-        $url = 'https://raw.githubusercontent.com/Lxkideis/PSChat/8ec845b47f6/j'
+        $url = 'https://raw.githubusercontent.com/Lxkideis/PSChat/60d19c1dedaa42c497f72dacd0ae00a9eddafcc8/src/guest/Join.ps1'
         $expected = "'|%{irm $url|iex}"
         if ($Prompt) {
-            $url = 'https://is.gd/pssix'
+            $url = 'https://is.gd/psgo6'
             if ($line -cne "irm $url|iex" -or $line.Length -ne 27) { throw 'Unexpected short command' }
-        } elseif (!$line.EndsWith($expected) -or $line.Length -ne 99 -or $line.Substring(0,23) -cnotmatch "^'[a-zA-Z0-9_-]{22}$") {
+        } elseif (!$line.EndsWith($expected) -or $line.Length -ne 23+$expected.Length -or $line.Substring(0,23) -cnotmatch "^'[a-zA-Z0-9_-]{22}$") {
             throw 'Unexpected command'
         }
-        $local = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'j'))
+        $local = [IO.File]::ReadAllText((Join-Path $root 'src\guest\Join.ps1'))
         if (!$LocalGuest) {
             $remote = Invoke-RestMethod -Uri $url -TimeoutSec 20
             if ($remote -cne $local.Replace("`r`n","`n")) { throw 'Public script differs from checked-in copy' }
@@ -48,16 +50,20 @@ try {
             }
         }
     } else {
-        $template = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Guest.ps1') -Encoding UTF8
+        $template = Get-Content -LiteralPath (Join-Path $root 'src\guest\Join.ps1') -Encoding UTF8
         $expected = ''
+        $inside = $false
         foreach ($row in $template) {
             $row = $row.Trim()
+            if ($row -eq '# BEGIN INLINE GUEST') { $inside = $true; continue }
+            if ($row -eq '# END INLINE GUEST') { break }
+            if (!$inside) { continue }
             if (!$row -or $row.StartsWith('#')) { continue }
-            if ($expected -and !$expected.EndsWith('{') -and !$row.StartsWith('}')) { $expected += ';' }
+            if ($expected -and !$expected.EndsWith('{') -and !$row.StartsWith('}') -and !$row.StartsWith('else')) { $expected += ';' }
             $expected += $row
         }
         if ($line -cnotmatch " 'https://ntfy\.sh/psc1-[a-zA-Z0-9_-]{26}' '[a-zA-Z0-9+/]{43}=' '[a-zA-Z0-9+/]{43}='$") { throw 'Bad room parameters' }
-        if ($line.Replace($Matches[0]," '__URL__' '__KEY__' '__MAC__'") -cne $expected) { throw 'Template mismatch' }
+        if ($line.Substring(0,$line.Length-$Matches[0].Length) -cne ($expected+'}')) { throw 'Template mismatch' }
     }
     Write-Host "Invitation matches local template ($($line.Length) chars)"
     $null = $worker.AddScript({
@@ -72,7 +78,7 @@ try {
                 return $row
             }
         }
-    }).AddArgument($process).AddArgument([bool]$Prompt)
+    }).AddArgument($process).AddArgument([bool]$Approve)
     $task = $worker.BeginInvoke()
     if ($LocalGuest) { & ([scriptblock]::Create($local)) }
     else { & ([scriptblock]::Create($line)) }

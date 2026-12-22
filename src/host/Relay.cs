@@ -19,6 +19,16 @@ internal sealed class Relay
     readonly Action<string> log, receive;
     readonly Action connected;
     internal volatile bool Online;
+    volatile bool stopped;
+    volatile HttpWebRequest subscription;
+
+    internal void Stop()
+    {
+        stopped = true;
+        Online = false;
+        var current = subscription;
+        if (current != null) current.Abort();
+    }
 
     internal Relay(string url, Action<string> log, Action<string> receive, Action connected)
     {
@@ -113,11 +123,13 @@ internal sealed class Relay
     internal void Listen()
     {
         int delay = 2;
-        while (true)
+        while (!stopped)
         {
             try
             {
                 var req = Request(url + "/json");
+                subscription = req;
+                if (stopped) return;
                 req.ReadWriteTimeout = 100000;
                 using (var res = (HttpWebResponse)req.GetResponse())
                 using (var reader = new StreamReader(res.GetResponseStream(), Encoding.UTF8))
@@ -142,6 +154,7 @@ internal sealed class Relay
             catch (Exception ex)
             {
                 Online = false;
+                if (stopped) return;
                 log(Reason(ex) + "，" + delay + " 秒后重连。断线期间可能漏收消息。");
                 Thread.Sleep(delay * 1000);
                 delay = Math.Min(60, delay * 2);

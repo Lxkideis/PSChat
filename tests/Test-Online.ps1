@@ -1,11 +1,11 @@
 # Starts local clients in one fresh private room using synthetic data.
-param([ValidateRange(2,8)][int]$Count = 2)
+param([ValidateRange(2,8)][int]$Count = 2,[switch]$Approve,[switch]$SwitchMode)
 $ErrorActionPreference = 'Stop'
 $utf8 = [System.Text.UTF8Encoding]::new($false)
 $clients = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
 function Start-ChatClient([string]$nickname, [string]$invite) {
     $start = [System.Diagnostics.ProcessStartInfo]::new()
-    $start.FileName = Join-Path $PSScriptRoot 'PSChat.exe'
+    $start.FileName = Join-Path (Split-Path -Parent $PSScriptRoot) 'PSChat.exe'
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.RedirectStandardInput = $true
@@ -32,26 +32,40 @@ function Wait-ChatLine($client, [string]$needle) {
 }
 try {
     $first = Start-ChatClient 'Host' ''
+    $first.StandardInput.WriteLine($(if ($Approve) {'2'} else {''}))
     $line = Wait-ChatLine $first '六位邀请码  '
     $code = [regex]::Match($line, '[0-9]{6}').Value
     if (!$code) { throw 'Missing PIN' }
+    $manual = [bool]$Approve
     for ($i=1; $i -lt $Count; $i++) {
+        if ($SwitchMode -and $i -gt 1) {
+            $manual = !$manual
+            $first.StandardInput.WriteLine($(if ($manual) {'/mode approve'} else {'/mode auto'}))
+            $line = Wait-ChatLine $first '六位邀请码  '
+            $next = [regex]::Match($line,'[0-9]{6}').Value
+            if (!$next -or $next -eq $code) { throw 'PIN was not rotated' }
+            $code = $next
+        }
         $guest = Start-ChatClient "Guest$i" $code
-        $screen = Wait-ChatLine $guest '核对码 '
-        $fingerprint = [regex]::Match($screen, '[A-F0-9]{8}').Value
-        if (!$fingerprint) { throw 'No fingerprint' }
-        $null = Wait-ChatLine $first "入房申请 $fingerprint"
-        if ($i -eq 1) {
+        if ($manual) {
+            $screen = Wait-ChatLine $guest '核对码 '
+            $fingerprint = [regex]::Match($screen, '[A-F0-9]{8}').Value
+            if (!$fingerprint) { throw 'No fingerprint' }
+            $null = Wait-ChatLine $first "入房申请 $fingerprint"
             $first.StandardInput.WriteLine('/ok INVALID')
             $null = Wait-ChatLine $first '对应的 8 位核对码'
-            $first.StandardInput.WriteLine('/ok')
-        } else {
-            $first.StandardInput.WriteLine("/ok $fingerprint")
+            if ($i -eq 1) { $first.StandardInput.WriteLine('/ok') }
+            else { $first.StandardInput.WriteLine("/ok $fingerprint") }
+            $null = Wait-ChatLine $first "已批准 $fingerprint"
         }
-        $null = Wait-ChatLine $first "已批准 $fingerprint"
         $null = Wait-ChatLine $guest '已连接中转'
         $null = Wait-ChatLine $first "Guest$i 加入了房间"
     }
+    $first.StandardInput.WriteLine('/close')
+    $null = Wait-ChatLine $first '六位码已停用'
+    $first.StandardInput.WriteLine('/renew')
+    $renewed = Wait-ChatLine $first '六位邀请码  '
+    if ($renewed.Contains($code)) { throw 'PIN did not change' }
     $first.StandardInput.WriteLine('中文测试 🌙 123')
     for ($i=1; $i -lt $Count; $i++) {
         $null = Wait-ChatLine $clients[$i] 'Host  >  中文测试 🌙 123'

@@ -6,8 +6,8 @@ using System.Text;
 internal sealed class Room
 {
     internal readonly string Invite, Topic, Secret;
-    internal const string ShortLauncher = "irm https://is.gd/pssix|iex";
-    internal const string Launcher = "irm https://raw.githubusercontent.com/Lxkideis/PSChat/8ec845b47f6/j|iex";
+    internal const string ShortLauncher = "irm https://is.gd/psgo6|iex";
+    internal const string Launcher = "irm https://raw.githubusercontent.com/Lxkideis/PSChat/60d19c1dedaa42c497f72dacd0ae00a9eddafcc8/src/guest/Join.ps1|iex";
     readonly byte[] enc, mac;
 
     static byte[] Tag(byte[] key, byte[] bytes)
@@ -51,22 +51,26 @@ internal sealed class Room
     string InlineCommand(string server)
     {
         var command = new StringBuilder();
-        using (var reader = new System.IO.StreamReader(typeof(Room).Assembly.GetManifestResourceStream("Guest.ps1")))
+        using (var reader = new System.IO.StreamReader(typeof(Room).Assembly.GetManifestResourceStream("Join.ps1")))
         {
             string line;
+            bool inside = false;
             while ((line = reader.ReadLine()) != null)
             {
                 line = line.Trim();
+                if (line == "# BEGIN INLINE GUEST") { inside = true; continue; }
+                if (line == "# END INLINE GUEST") break;
+                if (!inside) continue;
                 if (line.Length == 0 || line.StartsWith("#")) continue;
-                if (command.Length != 0 && command[command.Length - 1] != '{' && !line.StartsWith("}"))
+                if (command.Length != 0 && command[command.Length - 1] != '{' &&
+                    !line.StartsWith("}") && !line.StartsWith("else"))
                     command.Append(';');
                 command.Append(line);
             }
         }
         // Inline only derived room keys and a validated HTTPS authority. Never insert nicknames or messages.
-        return command.ToString().Replace("__URL__", server + "/" + Topic)
-            .Replace("__KEY__", Convert.ToBase64String(enc))
-            .Replace("__MAC__", Convert.ToBase64String(mac));
+        return command + "} '" + server + "/" + Topic + "' '" + Convert.ToBase64String(enc)
+            + "' '" + Convert.ToBase64String(mac) + "'";
     }
 
     internal static Room Parse(string code)
