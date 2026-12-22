@@ -24,15 +24,15 @@ function Wait-ChatLine($client, [string]$needle) {
         if (!$pending.Wait(20000)) { throw "Timed out waiting for $needle" }
         $line = $pending.Result
         if ($null -eq $line) { throw 'Unexpected exit' }
-        Write-Host ($line -replace 'PS1-[A-Za-z0-9_-]{36}', '[private]')
+        Write-Host ($line -replace 'PS[12]-[A-Za-z0-9_-]{26,36}', '[private]')
         if ($line.Contains($needle)) { return $line }
     } while ([DateTime]::UtcNow -lt $deadline)
     throw "Missing $needle"
 }
 try {
     $first = Start-ChatClient '测试甲' ''
-    $line = Wait-ChatLine $first 'PS1-'
-    $code = [regex]::Match($line, 'PS1-[A-Za-z0-9_-]{36}').Value
+    $line = Wait-ChatLine $first 'PS2-'
+    $code = [regex]::Match($line, 'PS2-[A-Za-z0-9_-]{26}').Value
     if (!$code) { throw 'Missing invite' }
     $null = Wait-ChatLine $first '已连接中转'
     $second = Start-ChatClient '测试乙' $code

@@ -5,7 +5,8 @@ using System.Text;
 // The invitation is a random shared secret. Never put it in the relay URL.
 internal sealed class Room
 {
-    internal readonly string Invite, Topic;
+    internal readonly string Invite, Topic, Secret;
+    internal const string Launcher = "irm https://raw.githubusercontent.com/Lxkideis/PSChat/ab1dad20bcf/j|iex";
     readonly byte[] enc, mac;
 
     static byte[] Tag(byte[] key, byte[] bytes)
@@ -25,7 +26,8 @@ internal sealed class Room
 
     Room(byte[] key)
     {
-        Invite = "PS1-" + Url64(key) + Url64(Derive(key, "check")).Substring(0, 4);
+        Secret = Url64(key);
+        Invite = (key.Length == 16 ? "PS2-" : "PS1-") + Secret + Url64(Derive(key, "check")).Substring(0, 4);
         Topic = "psc1-" + Url64(Derive(key, "topic")).Substring(0, 26);
         enc = Derive(key, "encryption");
         mac = Derive(key, "authentication");
@@ -33,12 +35,19 @@ internal sealed class Room
 
     internal static Room Create()
     {
-        byte[] key = new byte[24];
+        byte[] key = new byte[16];
         using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(key);
         return new Room(key);
     }
 
-    internal string GuestCommand(string server)
+    internal string GuestCommand(string server, bool inline = false)
+    {
+        if (!inline && server == "https://ntfy.sh")
+            return "'" + Secret + "'|%{" + Launcher + "}";
+        return InlineCommand(server);
+    }
+
+    string InlineCommand(string server)
     {
         var command = new StringBuilder();
         using (var reader = new System.IO.StreamReader(typeof(Room).Assembly.GetManifestResourceStream("Guest.ps1")))
@@ -61,11 +70,13 @@ internal sealed class Room
 
     internal static Room Parse(string code)
     {
-        if (code.Length != 40 || !code.StartsWith("PS1-", StringComparison.Ordinal)) return null;
+        bool v2 = code.Length == 30 && code.StartsWith("PS2-", StringComparison.Ordinal);
+        if (!v2 && (code.Length != 40 || !code.StartsWith("PS1-", StringComparison.Ordinal))) return null;
         try
         {
-            byte[] key = Convert.FromBase64String(code.Substring(4, 32).Replace('_', '/').Replace('-', '+'));
-            if (key.Length != 24) return null;
+            string b64 = code.Substring(4, code.Length - 8).Replace('_', '/').Replace('-', '+');
+            byte[] key = Convert.FromBase64String(b64 + (v2 ? "==" : ""));
+            if (key.Length != (v2 ? 16 : 24)) return null;
             var room = new Room(key);
             return room.Invite == code ? room : null;
         }

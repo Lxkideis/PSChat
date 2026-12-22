@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 internal static class PSChat
 {
-    const string Help = "/invite 复制入房命令   /copy 复制邀请码   /code 查看邀请码   /clear 清屏   /quit 退出";
+    const string Help = "/invite 复制命令   /copy 复制邀请码   /code 查看邀请码   /long 备用命令   /quit 退出";
     static string server = "https://ntfy.sh";
     static Room room;
     static Relay relay;
@@ -172,12 +172,15 @@ internal static class PSChat
         catch (Exception) { Warn("无法写入剪贴板。输入 /code 查看邀请码。"); }
     }
 
-    static void CopyCommand()
+    static void CopyCommand(bool inline)
     {
         try
         {
-            Clipboard.SetText(room.GuestCommand(server));
-            Info("入房命令已复制。请私发给好友，整行粘贴到 PowerShell，回车后输入昵称。");
+            string line = room.GuestCommand(server, inline);
+            Clipboard.SetText(line);
+            Info("已复制 " + line.Length + " 字符入房命令。私发给好友，粘贴到 PowerShell，回车后输入昵称。");
+            if (!inline && server == "https://ntfy.sh")
+                Info("命令从 GitHub 获取并运行访客脚本。若无法访问，请用 /long 复制备用命令。");
             Info("命令含房间密钥，可能留在剪贴板和命令历史中。");
         }
         catch (Exception) { Warn("无法写入剪贴板。输入 /command 显示整行命令，仅供私发。"); }
@@ -204,12 +207,12 @@ internal static class PSChat
             {
                 room = Room.Create();
                 Info("邀请码  " + room.Invite);
-                Info("输入 /invite 复制免下载入房命令。仅私发给好友。");
+                Info("输入 /invite 复制入房命令，仅私发给好友。");
                 break;
             }
             room = Room.Parse(input);
             if (room != null) break;
-            Warn("邀请码有误，请粘贴完整的 40 位邀请码，区分大小写。");
+            Warn("请粘贴完整的 PS2- 或 PS1- 邀请码，区分大小写。");
         }
         return true;
     }
@@ -256,14 +259,16 @@ internal static class PSChat
             if (text == "") continue;
             if (text == "/quit" || text == "/q") break;
             if (text == "/help") { Info(Help); continue; }
-            if (text == "/invite") { CopyCommand(); continue; }
+            if (text == "/invite" || text == "/long") { CopyCommand(text == "/long"); continue; }
+            if (text == "/launcher" && server == "https://ntfy.sh") { Print(Room.Launcher, ConsoleColor.Cyan); continue; }
+            if (text == "/inline") { Print(room.GuestCommand(server, true), ConsoleColor.Yellow); continue; }
             if (text == "/command") { Print(room.GuestCommand(server), ConsoleColor.Yellow); continue; }
             if (text == "/copy") { CopyCode(); continue; }
             if (text == "/code") { Info("邀请码  " + room.Invite); continue; }
             if (text == "/clear") { lock (screen) { if (interactive) Console.Clear(); } continue; }
             if (text.StartsWith("//")) text = text.Substring(1);
             else if (text.StartsWith("/")) { Warn("未知命令。输入 /help 查看，发斜杠请用 // 开头。"); continue; }
-            if (text.Contains(room.Invite) || text.Contains(room.Topic)) { Warn("请通过其他私密渠道分享邀请。"); continue; }
+            if (text.Contains(room.Secret) || text.Contains(room.Topic)) { Warn("请通过其他私密渠道分享邀请。"); continue; }
             if (Encoding.UTF8.GetByteCount(text) > 2600)
             {
                 Warn("单条消息最多 2600 个 UTF-8 字节，请拆开发送。");
