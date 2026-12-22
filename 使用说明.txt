@@ -6,22 +6,23 @@ PSChat  /  小窗聊天
 
 1. 你双击 PSChat.exe，或在程序目录的 PowerShell 里输入 .\PSChat.exe 。
    输入昵称，邀请码留空回车新建房间。想继续原来的聊天，就填入原来的邀请码。
-2. 看到“已连接中转”后，输入 /invite 并回车。通过可信的私聊把复制到剪贴板的
-   整行命令发给朋友。在默认中转新建的房间，命令共 99 个字符。
-3. 朋友在自己的 Windows 电脑上打开 PowerShell 终端，把命令完整粘贴一次，
-   回车后按提示输入昵称。命令会从 GitHub 获取并执行访客脚本，无需手动安装。
+2. 连接后输入 /invite 复制短命令，发给朋友。再用 /copy 单独复制并私发邀请码。
+3. 朋友在 PowerShell 中输入下方 27 个字符，回车后按提示粘贴邀请码并输入昵称。
    可以用 Windows PowerShell 5.1 或 PowerShell 7，请勿使用 ISE 或 cmd。
+
+   irm https://is.gd/pssay|iex
+
 4. 两人核对房间编号后，直接输入文字按回车发送。朋友输入 /q 退出，
    断线时可重用原命令。请等到出现“已加入房间”再打字，退出后不要在
    PowerShell 提示符里继续输入聊天内容。
 
-注意：irm 获取脚本，iex 会立即执行它。请先核对来源，只运行你信任的命令。
-访客脚本源码 https://github.com/Lxkideis/PSChat/blob/ab1dad20bcf/j
+注意：irm 会跟随 is.gd 的跳转获取脚本，iex 会立即执行它。请核对短链拼写和
+目标，只在信任短链服务与脚本来源时运行。可用 /github 查看 GitHub 直连命令。
+访客脚本源码 https://github.com/Lxkideis/PSChat/blob/ab1dad20bcf5b13dec5764b0c0034b98ee352fbf/j
 脚本地址不含密钥。专属入房命令和邀请码都能让持有人加入，请勿公开。
 剪贴板、聊天软件和 PowerShell 历史可能留存命令。若泄露，请换房间。
 
-另一种方式：你用 /copy 私发邀请码。朋友先运行下方通用命令，再按提示填入
-邀请码和昵称。这样房间密钥不会出现在启动命令里。
+短链无法访问时，朋友可以改用下面的 GitHub 直连命令，再输入邀请码和昵称。
 
 irm https://raw.githubusercontent.com/Lxkideis/PSChat/ab1dad20bcf/j|iex
 
@@ -30,10 +31,12 @@ irm https://raw.githubusercontent.com/Lxkideis/PSChat/ab1dad20bcf/j|iex
 
 PSChat.exe 命令
 
-  /invite  复制专属 PowerShell 入房命令
-  /launcher 显示通用命令（仅默认中转）
+  /invite  复制 27 字符通用命令（自定义中转会复制长命令）
+  /launcher 显示短命令（仅默认中转）
+  /github  显示不经短链的 GitHub 直连命令（仅默认中转）
+  /direct  复制含密钥的专属命令，新房间为 99 字符，朋友只需输入昵称
   /long    复制不依赖 GitHub 的长命令，/inline 直接显示
-  /command 直接显示完整命令，仅在剪贴板不可用时使用
+  /command 直接显示专属命令，仅在剪贴板不可用时使用
   /copy    复制邀请码，供通用命令或新版 PSChat.exe 使用
   /code    再次显示邀请码
   /clear   清空当前屏幕

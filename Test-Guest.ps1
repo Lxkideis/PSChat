@@ -16,23 +16,26 @@ try {
     $process.StandardInput.WriteLine("Host")
     $process.StandardInput.WriteLine("")
     if ($Inline) { $process.StandardInput.WriteLine("/inline") }
+    elseif ($Prompt) { $process.StandardInput.WriteLine("/launcher") }
     else { $process.StandardInput.WriteLine("/command") }
     do {
         $line = $process.StandardOutput.ReadLine()
         if ($null -eq $line) { throw 'No invitation' }
         if ($line -cmatch 'PS2-[a-zA-Z0-9_-]{26}') { $testInvite = $Matches[0] }
-    } until ($line.StartsWith('& {') -or $line.StartsWith("'"))
+    } until ($line.StartsWith('& {') -or $line.StartsWith("'") -or $line.StartsWith('irm '))
     if (!$Inline) {
         $url = 'https://raw.githubusercontent.com/Lxkideis/PSChat/ab1dad20bcf/j'
         $expected = "'|%{irm $url|iex}"
-        if (!$line.EndsWith($expected) -or $line.Length -ne 99 -or $line.Substring(0,23) -cnotmatch "^'[a-zA-Z0-9_-]{22}$") {
+        if ($Prompt) {
+            $url = 'https://is.gd/pssay'
+            if ($line -cne "irm $url|iex" -or $line.Length -ne 27) { throw 'Unexpected short command' }
+        } elseif (!$line.EndsWith($expected) -or $line.Length -ne 99 -or $line.Substring(0,23) -cnotmatch "^'[a-zA-Z0-9_-]{22}$") {
             throw 'Unexpected command'
         }
         $remote = Invoke-RestMethod -Uri $url -TimeoutSec 20
         $local = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'j'))
         if ($remote -cne $local.Replace("`r`n","`n")) { throw 'Public script differs from checked-in copy' }
         if ($Prompt) {
-            $line = "irm $url|iex"
             # Supply the invitation locally instead of echoing the room secret.
             function Read-Host($Prompt) {
                 if ($Prompt -like 'PSChat invite*') { return $testInvite }

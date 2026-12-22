@@ -4,15 +4,17 @@ Windows 终端文字聊天室。房主运行 PSChat.exe，朋友用 Windows Powe
 
 ## 加入聊天
 
-1. 房主输入昵称，邀请码留空新建房间。连接后输入 `/invite`，私发生成的专属命令。
-2. 朋友确认命令来自可信来源后，整行粘贴到 PowerShell，输入昵称。默认中转的新房间命令为 99 个字符。
-3. 核对房间编号，回车发送，`/q` 退出。GitHub 无法访问时，房主可用 `/long` 获取完整脚本命令。
+1. 房主输入昵称，邀请码留空新建房间。连接后用 `/invite` 复制短命令，发给朋友。再输入 `/copy` 单独复制并私发邀请码。
+2. 朋友在 PowerShell 里运行下方 27 个字符的命令，再按提示粘贴邀请码、输入昵称。
+3. 核对房间编号，回车发送，`/q` 退出。
 
-**专属命令含房间密钥，可能留在命令历史中。** 想单独输入邀请码时，向房主要 `/copy` 复制的邀请码，自己运行下面这条通用命令。它从 GitHub 获取并立即执行[指定版本的访客脚本](https://github.com/Lxkideis/PSChat/blob/ab1dad20bcf5b13dec5764b0c0034b98ee352fbf/j)，请先检查脚本并确认信任该来源。
+**请核对拼写和来源。** `irm` 跟随 is.gd 短链获取脚本，`iex` 立即执行返回内容。请先核对[预期的访客脚本](https://github.com/Lxkideis/PSChat/blob/ab1dad20bcf5b13dec5764b0c0034b98ee352fbf/j)，只在信任短链服务和脚本来源时运行。短链不含邀请码。
 
 ```powershell
-irm https://raw.githubusercontent.com/Lxkideis/PSChat/ab1dad20bcf/j|iex
+irm https://is.gd/pssay|iex
 ```
+
+房主也可以用 `/github` 查看不经过短链的 GitHub 直连命令，或用 `/direct` 复制含密钥的专属命令，朋友只需输入昵称。专属命令可能留在命令历史中，请仅私发。GitHub 无法访问或使用自定义中转时，用 `/long` 获取完整脚本命令。
 
 ## 隐私和限制
 
@@ -22,4 +24,4 @@ irm https://raw.githubusercontent.com/Lxkideis/PSChat/ab1dad20bcf/j|iex
 
 在装有 .NET Framework 4.8 的 Windows 电脑上，进入项目目录运行 `.\Build.ps1`，然后启动 `.\PSChat.exe`。本仓库发布源码，编译产物不纳入版本控制。
 
-`Export-Guest.ps1` 从 `Guest.ps1` 生成公开脚本 `j`。修改访客脚本后需要重新生成并发布，再更新启动链接的版本。测试请使用独立房间，`Test-Online.ps1` 需要 PowerShell 7，`Test-Guest.ps1` 可交互测试短命令、`-Prompt` 通用命令和 `-Inline` 备用命令。详见[使用说明](使用说明.txt)。
+`Export-Guest.ps1` 从 `Guest.ps1` 生成公开脚本 `j`。修改访客脚本后需要重新生成并发布，再更新启动链接和短链。测试请使用独立房间，`Test-Online.ps1` 需要 PowerShell 7，`Test-Guest.ps1` 可交互测试专属命令、`-Prompt` 短命令和 `-Inline` 备用命令。详见[使用说明](使用说明.txt)。

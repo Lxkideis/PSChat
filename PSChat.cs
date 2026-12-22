@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 internal static class PSChat
 {
-    const string Help = "/invite 复制命令   /copy 复制邀请码   /code 查看邀请码   /long 备用命令   /quit 退出";
+    const string Help = "/invite 短命令   /copy 邀请码   /direct 专属命令   /long 备用命令   /quit 退出";
     static string server = "https://ntfy.sh";
     static Room room;
     static Relay relay;
@@ -172,6 +172,18 @@ internal static class PSChat
         catch (Exception) { Warn("无法写入剪贴板。输入 /code 查看邀请码。"); }
     }
 
+    static void CopyLauncher()
+    {
+        try
+        {
+            Clipboard.SetText(Room.ShortLauncher);
+            Info("已复制 27 字符通用命令。先发送命令，再输入 /copy 私发邀请码。");
+        }
+        catch (Exception) { Warn("无法写入剪贴板。请复制下方命令，再用 /code 查看邀请码。"); }
+        Print(Room.ShortLauncher, ConsoleColor.Cyan);
+        Info("短链会跳转至 GitHub 并执行脚本。请核对拼写。用 /direct 可绕开短链。");
+    }
+
     static void CopyCommand(bool inline)
     {
         try
@@ -207,7 +219,7 @@ internal static class PSChat
             {
                 room = Room.Create();
                 Info("邀请码  " + room.Invite);
-                Info("输入 /invite 复制入房命令，仅私发给好友。");
+                Info(server == "https://ntfy.sh" ? "用 /invite 复制通用短命令，再用 /copy 私发邀请码。" : "用 /long 复制自定义中转的入房命令。");
                 break;
             }
             room = Room.Parse(input);
@@ -259,8 +271,10 @@ internal static class PSChat
             if (text == "") continue;
             if (text == "/quit" || text == "/q") break;
             if (text == "/help") { Info(Help); continue; }
-            if (text == "/invite" || text == "/long") { CopyCommand(text == "/long"); continue; }
-            if (text == "/launcher" && server == "https://ntfy.sh") { Print(Room.Launcher, ConsoleColor.Cyan); continue; }
+            if (text == "/invite" && server == "https://ntfy.sh") { CopyLauncher(); continue; }
+            if (text == "/invite" || text == "/direct" || text == "/long") { CopyCommand(text == "/long"); continue; }
+            if (text == "/launcher" && server == "https://ntfy.sh") { Print(Room.ShortLauncher, ConsoleColor.Cyan); continue; }
+            if (text == "/github" && server == "https://ntfy.sh") { Print(Room.Launcher, ConsoleColor.Cyan); continue; }
             if (text == "/inline") { Print(room.GuestCommand(server, true), ConsoleColor.Yellow); continue; }
             if (text == "/command") { Print(room.GuestCommand(server), ConsoleColor.Yellow); continue; }
             if (text == "/copy") { CopyCode(); continue; }
