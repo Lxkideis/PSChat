@@ -29,10 +29,10 @@ try {
     } until ($command -and (!$Prompt -or $testInvite))
     $line = $command
     if (!$Inline) {
-        $url = 'https://raw.githubusercontent.com/Lxkideis/PSChat/a491133059c51fa44556740403313b1e7c30e944/src/powershell/PSChat.ps1'
+        $url = 'https://raw.githubusercontent.com/Lxkideis/PSChat/05cc6c9f73cb82bd6b40de4fcb14220466801468/src/powershell/PSChat.ps1'
         $expected = "'|%{irm $url|iex}"
         if ($Prompt) {
-            $url = 'https://is.gd/psduo'
+            $url = 'https://is.gd/psfun'
             if ($line -cne "irm $url|iex" -or $line.Length -ne 27) { throw 'Unexpected short command' }
         } elseif (!$line.EndsWith($expected) -or $line.Length -ne 23+$expected.Length -or $line.Substring(0,23) -cnotmatch "^'[a-zA-Z0-9_-]{22}$") {
             throw 'Unexpected command'

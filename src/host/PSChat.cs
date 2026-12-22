@@ -262,10 +262,32 @@ internal static class PSChat
         return true;
     }
 
+    // Share the interactive client with the short link. Read this executable's
+    // embedded UTF-8 source directly, without a network bootstrap or temp file.
+    static int RunInteractive()
+    {
+        var shell = System.IO.Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        var start = new System.Diagnostics.ProcessStartInfo(shell);
+        start.UseShellExecute = false;
+        start.EnvironmentVariables["PSCHAT_EXE"] = typeof(PSChat).Assembly.Location;
+        start.Arguments = "-NoProfile -Command \""
+            + "$assembly = [Reflection.Assembly]::LoadFile($env:PSCHAT_EXE);"
+            + "$reader = [IO.StreamReader]::new($assembly.GetManifestResourceStream('Join.ps1'));"
+            + "try { $source = $reader.ReadToEnd() } finally { $reader.Dispose() };"
+            + "& ([scriptblock]::Create($source))\"";
+        using (var client = System.Diagnostics.Process.Start(start))
+        {
+            client.WaitForExit();
+            return client.ExitCode;
+        }
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
         interactive = !Console.IsInputRedirected && !Console.IsOutputRedirected;
+        if (interactive && args.Length == 0) return RunInteractive();
+        if (args.Length == 1 && args[0] == "--classic") args = new string[0];
         if (Console.IsInputRedirected) Console.InputEncoding = new UTF8Encoding(false);
         Console.OutputEncoding = Console.IsOutputRedirected ? (Encoding)new UTF8Encoding(false) : Encoding.Unicode;
         if (args.Length != 0)
@@ -275,7 +297,7 @@ internal static class PSChat
                 !Uri.TryCreate(args[1], UriKind.Absolute, out uri) || uri.Scheme != "https" ||
                 uri.UserInfo != "" || uri.PathAndQuery != "/" || uri.Fragment != "")
             {
-                Console.WriteLine("用法  .\\PSChat.exe  [--server https://ntfy.example.com]");
+                Console.WriteLine("用法  .\\PSChat.exe  [--classic | --server https://ntfy.example.com]");
                 return args.Length == 1 && args[0] == "--help" ? 0 : 1;
             }
             server = uri.GetLeftPart(UriPartial.Authority);

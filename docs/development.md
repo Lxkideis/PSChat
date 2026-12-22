@@ -31,6 +31,12 @@ Get-Content -Raw -Encoding UTF8 .\src\powershell\PSChat.ps1 | Invoke-Expression
 | [Room.cs](../src/host/Room.cs) | 房间密钥、消息封装和访客命令生成 |
 | [PSChat.ps1](../src/powershell/PSChat.ps1) | 统一的建房和入房脚本，也是备用长命令的来源 |
 
+## 离线测试
+
+在 PowerShell 中运行 `.\tests\Test-Social.ps1`。测试直接读取客户端中的名单和游戏函数，用内存消息检查同名区分、改名、掉线超时、手动核对、名单分包、中途观战、越界输入、过期回合和抢答唯一赢家。无需联网，不会占用中转额度。
+
+默认交互式 exe 使用内嵌的 PowerShell 客户端。`--classic`、`--server` 和重定向输入输出时使用原 C# 客户端。聊天、名单与游戏共用消息通道。房主保存题目答案和出手顺序，广播公开局面，并通过每回合的随机编号过滤过期操作。成员共享房间密钥，无法保证其他成员不会伪造消息。
+
 ## 联网测试
 
 测试会创建临时房间、启动本机客户端并使用 ntfy.sh 的消息额度。仅在合成测试房间运行。审批测试会自动批准测试请求。

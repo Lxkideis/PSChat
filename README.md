@@ -8,10 +8,10 @@
 
 ## 快速开始
 
-房主和朋友都在 Windows 的 PowerShell 终端运行这条命令。它通过 is.gd 从 GitHub 读取并立即执行[固定版本的脚本](https://github.com/Lxkideis/PSChat/blob/a491133059c51fa44556740403313b1e7c30e944/src/powershell/PSChat.ps1)。请先核对拼写和来源，只执行你信任的代码。
+房主和朋友都在 Windows 的 PowerShell 终端运行这条命令。它通过 is.gd 从 GitHub 读取并立即执行[固定版本的脚本](https://github.com/Lxkideis/PSChat/blob/05cc6c9f73cb82bd6b40de4fcb14220466801468/src/powershell/PSChat.ps1)。请先核对拼写和来源，只执行你信任的代码。
 
 ```powershell
-irm https://is.gd/psduo|iex
+irm https://is.gd/psfun|iex
 ```
 
 | 选项 | 操作 |
@@ -25,8 +25,22 @@ irm https://is.gd/psduo|iex
 **不使用短链时**，双方可以改用 GitHub 直连命令。两种入口打开同一份脚本。
 
 ```powershell
-irm https://raw.githubusercontent.com/Lxkideis/PSChat/a491133059c51fa44556740403313b1e7c30e944/src/powershell/PSChat.ps1|iex
+irm https://raw.githubusercontent.com/Lxkideis/PSChat/05cc6c9f73cb82bd6b40de4fcb14220466801468/src/powershell/PSChat.ps1|iex
 ```
+
+## 在线成员和小游戏
+
+输入行左侧显示在线人数。有人加入、改名或退出时，聊天区会显示提示和新名单。用 `/who` 随时查看成员，`/game` 查看玩法和当前进度。
+
+房主等至少一位朋友进房后，输入下面任一命令开局。所有人都能玩，直接输入数字出招，游戏期间也能发文字聊天。
+
+| 命令 | 玩法 |
+| --- | --- |
+| `/bomb` 数字炸弹 | 从 1 到 100 轮流猜，每次缩小范围。谁踩中隐藏数字谁输。 |
+| `/31` 抢 31 | 从 0 开始，轮流加 1、2 或 3，先到 31 的人赢。 |
+| `/math` 口算抢答 | 一起算一道乘加题，房主端先收到的正确答案获胜。 |
+
+房主用 `/stop` 结束本局。建议大家使用同一条新版命令。旧版入口没有游戏。正常退出请用 `/q`，直接关窗或断网时，名单可能延迟约 21 分钟更新。房主可用 `/check` 主动核对，约半分钟后更新。
 
 ## 谁能进房
 
