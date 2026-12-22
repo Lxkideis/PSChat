@@ -86,9 +86,84 @@ HandleChat @{peer=$second;who='Bo';kind='pulse'}
 $live.checked=[DateTime]::UtcNow.AddSeconds(-32)
 CheckPresence
 AssertState ($live.members.Count -eq 2 -and $live.members.Contains($second)) 'manual check'
+foreach($case in @(@('8/(3-8/3)','8 8 3 3'),@('(1+2)*8/1','1 2 1 8'),@('6/(1-3/4)','1 3 4 6'))) {
+    AssertState (IsTwentyFour $case[0] $case[1]) "fraction $case"
+}
+foreach($badExpr in @('1+2+3+4','1*2*3*4+0','12+3*4','24','(1+3)*(4+2);exit','1*2*3*4)','1 2*3*4','1+2*3/0')) {
+    AssertState (!(IsTwentyFour $badExpr '1 2 3 4')) "accepted invalid expression $badExpr"
+}
+AssertState (!(IsTwentyFour '8/(3-3)*8' '3 3 8 8')) 'division by zero'
+foreach($n in 1..100) {
+    $sample=Deal24
+    AssertState (IsTwentyFour $sample.answer $sample.hint) "bad puzzle $($sample.answer) $($sample.hint)"
+}
+StartRound '24'
+$seq=$live.board.seq
+PlayMove $second $seq 2
+AssertState ($seq -eq $live.board.seq) 'numeric move changed 24'
+HandleChat @{peer=$second;who='Bo';kind='answer';text=($seq+' '+$live.round.answer)}
+AssertState (!$live.board -and $packets[-1].text.Contains('Bo')) '24 winner'
+StartRound 'head'
+$seq=$live.board.seq
+$cards=HeadCards $live.board.hint
+AssertState ($cards.Count -eq 2 -and $cards[$id] -ne $cards[$second]) 'cards'
+foreach($who in @($id,$second)) {
+    & {
+        $id=$who
+        $events.Clear()
+        ReadBoard (BoardWire $live.board)
+        AssertState (!(($events -join ' ').Contains($cards[$id]))) 'own card shown'
+        $other=@($cards.Keys | Where-Object {$_ -ne $id})[0]
+        AssertState (($events -join ' ').Contains($cards[$other])) 'missing other card'
+    }
+}
+SubmitAnswer $third $seq $cards[$second]
+SubmitAnswer $second $seq $cards[$id]
+AssertState ($live.board.seq -eq $seq) 'invalid head winner'
+SubmitAnswer $second $seq $cards[$second]
+AssertState (!$live.board -and $packets[-1].text.Contains($cards[$id])) 'missing reveal'
+StartRound soup 'Missing'
+AssertState (!$live.board) 'unknown moderator'
+StartRound soup 'Bo'
+AssertState ($live.board.turn -eq $second -and !$live.soup) 'guest nomination'
+$seq=$live.board.seq
+$n=$packets.Count
+SoupCommand 'truth' ''
+AssertState ($packets.Count -eq $n) 'owner bypassed moderator'
+$room=$live
+& {
+    $owner=$false
+    $leader=$id
+    $id=$second
+    $name='Bo'
+    $live=NewClient $id $name
+    $live.members=$room.members
+    $live.leader=$leader
+    ReadBoard (BoardWire $room.board)
+    AssertState ($live.soup.truth -and $packets[-1].text.Contains(' deal ') -and !$packets[-1].text.Contains($live.soup.truth)) 'soup leak'
+    SoupEvent $leader $seq 'end' 'forged'
+    AssertState ($live.board.seq -eq $seq) 'forged end'
+    SoupEvent $leader $seq 'ask' 'A'
+    SoupEvent $leader $seq 'guess' 'B'
+    SoupCommand 'no' '1'
+    AssertState ($packets[-1].text.Contains('A')) 'reply index'
+    SoupCommand 'correct' '1'
+    AssertState ($live.board.seq -eq $seq) 'question marked as win'
+    SoupCommand 'correct' '2'
+    AssertState (!$live.board -and $packets[-1].text.Contains('Alex')) 'guest verdict'
+}
+HandleChat $packets[$n]
+AssertState ($live.board.hint -ne '?' -and !$live.soup) 'guest prompt'
+HandleChat $packets[-1]
+AssertState (!$live.board -and !$live.round) 'owner cleanup'
+StartRound soup
+AssertState ($live.board.turn -eq $id -and $live.soup.truth) 'owner moderator'
+SoupCommand 'truth' ''
+AssertState (!$live.board) 'owner reveal'
+foreach($k in 1..22){$pick=DrawSoup; AssertState ($pick.Count -eq 4) 'deck rollover'}
 for($i=0;$i -lt 55;$i++) {
     $live.members[[guid]::NewGuid().ToString('N')]=@{nick=([string][char]0x6797)*24;at=[DateTime]::UtcNow}
 }
 SendRoster $second
 AssertState ($packets[-2].kind -eq 'roster') 'roster chunking'
-Write-Host 'PASS  roster, rename, presence, exits, turns, spectators and three games'
+Write-Host 'PASS  roster, presence, six games, 100 solvable hands, hidden cards and guest moderation'
