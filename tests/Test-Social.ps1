@@ -6,6 +6,7 @@ if ($source -notmatch '(?s)# BEGIN SOCIAL(.+?)# END SOCIAL') { throw 'Missing so
 function AssertState($condition,$message) { if (!$condition) { throw $message } }
 function Note($message) { $events.Add($message) }
 function SendChat($kind,$text) {
+    if($offline){throw 'simulated relay failure'}
     AssertState ($utf.GetByteCount($text) -le 2700) 'oversize payload'
     $packets.Add(@{kind=$kind;text=$text;peer=$id;who=$name})
 }
@@ -166,4 +167,23 @@ for($i=0;$i -lt 55;$i++) {
 }
 SendRoster $second
 AssertState ($packets[-2].kind -eq 'roster') 'roster chunking'
-Write-Host 'PASS  roster, presence, six games, 100 solvable hands, hidden cards and guest moderation'
+StartRound bomb
+$offline=$true
+StopGame
+AssertState (!$live.board -and !$live.round -and $live.members.Count -gt 1) 'offline host stop'
+$offline=$false
+StartRound math
+$guestBoard=BoardWire $live.board
+& {
+    $owner=$false
+    $live=NewClient $second 'Bo'
+    ReadBoard $guestBoard
+    $offline=$true
+    StopGame
+    ReadBoard $guestBoard
+    AssertState (!$live.board -and $live.sittingOut) 'offline guest stop'
+    ReadBoard '-'
+    ReadBoard $guestBoard
+    AssertState ($live.board.mode -eq 'math') 'new game after stop'
+}
+Write-Host 'PASS  roster, six games, offline host and guest stop, 100 hands and guest moderation'

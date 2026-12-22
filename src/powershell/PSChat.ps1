@@ -101,9 +101,85 @@
         try { $null=$hub.worker.EndInvoke($hub.task) }
         finally { $hub.listener.Stop(); $hub.worker.Dispose() }
     }
+    # Private relay settings live only in the current Windows user's profile.
+    function ReadPrivateFile($path) {
+        $value=ConvertTo-SecureString ([IO.File]::ReadAllText($path))
+        try { return [Net.NetworkCredential]::new('',$value).Password | ConvertFrom-Json }
+        finally { $value.Dispose() }
+    }
+    function CheckProfile($profileData) {
+        return ($profileData.site -cmatch '^[a-z0-9-]{1,63}\.[a-z0-9-]{1,63}\.workers\.dev$' -and $profileData.key -cmatch '^[A-Za-z0-9_-]{43}$')
+    }
+    function ImportPrivate($text) {
+        if ($text -cnotmatch '^PSCF1\|([^|]+)\|([A-Za-z0-9_-]{43})$') { throw 'invalid ticket' }
+        $p=@{site=$Matches[1];key=$Matches[2]}
+        if (!(CheckProfile $p)) { throw 'invalid profile' }
+        $check=Invoke-WebRequest -UseBasicParsing -Uri ("https://"+$p.site+'/verify') -Headers @{'X-PSChat-Key'=$p.key} -TimeoutSec 12 -MaximumRedirection 0
+        if ($check.StatusCode -ne 204) { throw 'unverified' }
+        $null=[IO.Directory]::CreateDirectory($settings)
+        $v=ConvertTo-SecureString ($p|ConvertTo-Json -Compress) -AsPlainText -Force
+        try { [IO.File]::WriteAllText($profilePath,(ConvertFrom-SecureString $v)) }
+        finally { $v.Dispose() }
+        return $p
+    }
+    function CopyFriend([int]$slot) {
+        try {
+            $config=ReadPrivateFile (Join-Path $settings 'owner.dpapi')
+            if (!$cloud -or $config.site -cne $cloud.site -or $config.keys[0] -cne $cloud.key) { throw 'owner only' }
+            if ($slot -lt 1 -or $slot -ge $config.keys.Count) { return "可用编号 1–$($config.keys.Count-1)" }
+            Set-Clipboard -Value ("PSCF1|"+$config.site+'|'+$config.keys[$slot])
+            return "已复制好友 $slot 的私人授权，请单独私发。对方首次启动后选 A 导入，勿公开。"
+        } catch { return '请在部署者的电脑上使用 /friend 编号。' }
+    }
+    function NextPacket($link) {
+        if (!$link.ws) { return $link.reader.ReadLineAsync() }
+        return $link.ws.ReceiveAsync([ArraySegment[byte]]::new($link.bytes,$link.offset,$link.bytes.Length-$link.offset),[Threading.CancellationToken]::None)
+    }
+    function FinishPacket($link,$task) {
+        $part=$task.GetAwaiter().GetResult()
+        if (!$link.ws) { return $part }
+        $limit=[DateTime]::UtcNow.AddSeconds(10)
+        while ($true) {
+            if ($part.MessageType -ne [Net.WebSockets.WebSocketMessageType]::Text) { throw 'WebSocket closed' }
+            $link.offset+=$part.Count
+            if ($part.EndOfMessage) {
+                $line=[Text.Encoding]::UTF8.GetString($link.bytes,0,$link.offset)
+                $link.offset=0
+                return $line
+            }
+            if ($link.offset -ge $link.bytes.Length -or [DateTime]::UtcNow -gt $limit) { throw 'Invalid frame' }
+            $more=NextPacket $link
+            if (!$more.Wait(5000)) { throw 'Frame timeout' }
+            $part=$more.GetAwaiter().GetResult()
+        }
+    }
+    function SendSocket($link,[string]$packet) {
+        $deadline=[Threading.CancellationTokenSource]::new(8000)
+        try {
+            $buf=[ArraySegment[byte]]::new([Text.Encoding]::UTF8.GetBytes($packet))
+            $task=$link.ws.SendAsync($buf,[Net.WebSockets.WebSocketMessageType]::Text,$true,$deadline.Token)
+            [void]$task.GetAwaiter().GetResult()
+        } finally { $deadline.Dispose() }
+    }
+    function OpenSocket($link,$endpoint) {
+        $link.ws=[Net.WebSockets.ClientWebSocket]::new()
+        $link.ws.Options.SetRequestHeader('X-PSChat-Key',$cloud.key)
+        $link.bytes=[byte[]]::new(8192)
+        $link.offset=0
+        $deadline=[Threading.CancellationTokenSource]::new(15000)
+        try { [void]$link.ws.ConnectAsync([uri]$endpoint,$deadline.Token).GetAwaiter().GetResult() }
+        finally { $deadline.Dispose() }
+        $opening=NextPacket $link
+        if (!$opening.Wait(10000) -or ((FinishPacket $link $opening) | ConvertFrom-Json).event -ne 'open') { throw '订阅失败' }
+    }
     function OpenLink([string]$endpoint) {
         $link=@{}
         try {
+            if ($endpoint.StartsWith('wss://')) {
+                if (!$cloud -or ([uri]$endpoint).Host -cne $cloud.site) { throw 'Invalid relay' }
+                OpenSocket $link $endpoint
+                return $link
+            }
             if ($endpoint.StartsWith('tcp://')) {
                 $uri=[uri]$endpoint
                 $link.socket=[Net.Sockets.TcpClient]::new()
@@ -127,10 +203,14 @@
         } catch { CloseLink $link; throw }
     }
     function CloseLink($link) {
+        if ($link.ws) { $link.ws.Dispose() }
         if ($link.socket) { $link.socket.Close() }
         if ($link.web) { $link.web.Abort() }
         if ($link.reader) { $link.reader.Dispose() }
     }
+    $cloud=$null
+    $settings=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'PSChat'
+    $profilePath=Join-Path $settings 'private.dpapi'
     $relayBase='https://ntfy.sh'
     $hub=$null
     $privateIP=''
@@ -164,7 +244,7 @@
             if ($hub) { $hub.state.door="pschat-door-v1-$candidate" }
             $gate.request = OpenLink $gate.url
             $gate.reader = $gate.request.reader
-            $gate.read = $gate.reader.ReadLineAsync()
+            $gate.read = NextPacket $gate.request
             ShowGate
         } catch {
             CloseGate
@@ -172,6 +252,7 @@
         }
     }
     function SendGate([string]$packet) {
+        if ($gate.request.ws) { SendSocket $gate.request $packet; return }
         if ($gate.request.writer) { $gate.request.writer.WriteLine($packet); return }
         $headers = @{'X-Cache'='no';'X-Firebase'='no'}
         $r = Invoke-RestMethod -UseBasicParsing -Uri $gate.url -Method Post -Body $packet -Headers $headers -MaximumRedirection 0 -TimeoutSec 15
@@ -201,9 +282,9 @@
         if ($gate.until -le $now) { CloseGate; return '六位码已过期，输入 /renew 换码。' }
         if (!$gate.read.IsCompleted) { return }
         try {
-            $raw = $gate.read.GetAwaiter().GetResult()
+            $raw = FinishPacket $gate.request $gate.read
             if (!$raw) { throw '中转断开' }
-            $gate.read = $gate.reader.ReadLineAsync()
+            $gate.read = NextPacket $gate.request
             $eventData = $raw | ConvertFrom-Json
         } catch { CloseGate; return '邀请通道中断，输入 /renew 换码重连。' }
         if ($eventData.event -ne 'message' -or $eventData.message -cnotmatch '^ask1\.([a-zA-Z0-9+/]{342}==)$') { return }
@@ -225,7 +306,13 @@
     }
     function OwnerCommand([string]$text) {
         switch -Regex ($text) {
-            '^/(mode|code|invite)$' { ShowGate; "请私发启动命令和六位码，使用相同中转 $relayBase 加入。"; return }
+            '^/friend ([1-9][0-9]?)$' { CopyFriend ([int]$Matches[1]); return }
+            '^/(mode|code|invite)$' {
+                ShowGate
+                if ($cloud) { '仅已授权的好友可以加入。部署者用 /friend 1 复制第一位好友的授权。' }
+                else { "请私发启动命令和六位码，使用相同中转 $relayBase 加入。" }
+                return
+            }
             '^/copy$' {
                 if (!$gate.request) { ShowGate; return }
                 try { Set-Clipboard -Value $gate.pin; '已复制六位邀请码。' } catch { ShowGate }
@@ -261,7 +348,8 @@
             $reader = $req.reader
             $ask = 'ask1.' + [Convert]::ToBase64String($public)
             $headers = @{'X-Cache'='no';'X-Firebase'='no'}
-            if ($req.writer) { $req.writer.WriteLine($ask) }
+            if ($req.ws) { SendSocket $req $ask }
+            elseif ($req.writer) { $req.writer.WriteLine($ask) }
             else {
                 $res = Invoke-RestMethod -UseBasicParsing -Uri $url -Method Post -Body $ask -Headers $headers -TimeoutSec 15 -MaximumRedirection 0
                 if ($res.message -cne $ask) { throw '申请未发出' }
@@ -269,9 +357,9 @@
             Write-Host '正在加入房间…' -ForegroundColor Cyan
             $clock = [Diagnostics.Stopwatch]::StartNew()
             while ($clock.Elapsed.TotalSeconds -lt 90) {
-                $task = $reader.ReadLineAsync()
+                $task = NextPacket $req
                 while (!$task.Wait(200)) { if ($clock.Elapsed.TotalSeconds -ge 90) { return } }
-                $line = $task.GetAwaiter().GetResult()
+                $line = FinishPacket $req $task
                 if (!$line) { return }
                 $eventData = $line | ConvertFrom-Json
                 $wire = [string]$eventData.message
@@ -299,11 +387,29 @@
     $choice = 'direct'
     if ($secret -isnot [string] -or $secret -cnotmatch '^[A-Za-z0-9_-]{22}([A-Za-z0-9_-]{10})?$') {
         Write-Host '  PSChat  /  小窗聊天' -ForegroundColor Cyan
-        Write-Host '  公共中转    [1] 创建聊天室    [2] 加入聊天室'
-        Write-Host '  好友直连    [3] 建房          [4] 加入      无每日条数限制'
-        Write-Host '  [5] 自建 HTTPS 中转    [Q] 退出'
-        do { $choice = (Read-Host '  请选择').Trim() } while ($choice -notin '1','2','3','4','5','q')
-        if ($choice -eq 'q') { return }
+        if (Test-Path -LiteralPath $profilePath) {
+            try {
+                $cloud=ReadPrivateFile $profilePath
+                if (!(CheckProfile $cloud)) { throw 'invalid' }
+            } catch { $cloud=$null; Write-Warning '私人配置无法读取。请选 A 重新导入。' }
+        }
+        while ($true) {
+            if ($cloud) { Write-Host '  私人云中转  [1] 创建聊天室    [2] 加入聊天室' -ForegroundColor Green }
+            else { Write-Host '  公共中转    [1] 创建聊天室    [2] 加入聊天室' }
+            Write-Host '  好友直连    [3] 建房          [4] 加入'
+            Write-Host '  [A] 导入私人授权   [5] 自建 HTTPS 中转   [Q] 退出'
+            do { $choice = (Read-Host '  请选择').Trim() } while ($choice -notin '1','2','3','4','5','a','q')
+            if ($choice -eq 'q') { return }
+            if ($choice -ne 'a') { break }
+            $secure=Read-Host '  私人授权（粘贴后回车，不显示内容）' -AsSecureString
+            try {
+                $cloud=ImportPrivate ([Net.NetworkCredential]::new('',$secure).Password.Trim())
+                Write-Host '  已验证并保存到当前 Windows 用户。以后选 1 或 2 即可。' -ForegroundColor Green
+            } catch { Write-Warning '未能验证，原配置不变。请检查授权或网络。' }
+            finally { $secure.Dispose() }
+        }
+        if ($cloud -and $choice -in '1','2') { $relayBase='wss://'+$cloud.site }
+        else { $cloud=$null }
         if ($choice -in '3','4') {
             Write-Host '  仅限可信局域网或虚拟组网。房主使用 TCP 37621，请勿映射至公网。'
             if ($choice -eq '3') {
@@ -376,7 +482,7 @@
     try {
 # BEGIN INLINE GUEST
 & {
-    param($url,$key,$token,$quick=$false,$owner=$null,$lan='')
+    param($url,$key,$token,$quick=$false,$owner=$null,$lan='',$privateCloud=$false)
     $ErrorActionPreference='Stop'
     $utf=[Text.Encoding]::UTF8
     $id=[guid]::NewGuid().ToString('N')
@@ -392,6 +498,7 @@
         $aes.GenerateIV()
         [byte[]]$body=$aes.IV+$aes.CreateEncryptor().TransformFinalBlock($data,0,$data.Length)
         $packet=[Convert]::ToBase64String($body+$mac.ComputeHash($body))
+        if($privateCloud){SendSocket $req $packet;$live.sent=[DateTime]::UtcNow;return}
         if($lan){$req.writer.WriteLine($packet);$live.sent=[DateTime]::UtcNow;return}
         $res=Invoke-RestMethod -UseBasicParsing -Method Post -Uri $url -Body $packet -Headers @{'X-Cache'='no';'X-Firebase'='no'} -TimeoutSec 15 -MaximumRedirection 0
         if($res.message -cne $packet){throw '发送未确认'}
@@ -641,6 +748,7 @@
         Note '房主开局  /bomb 数字炸弹  ·  /31 抢 31  ·  /math 口算抢答  ·  /stop 结束'
         Note '/24 二十四点  ·  /head 我是谁  ·  /soup [主持人昵称] 海龟汤  ·  /game 查看进度'
         Note '数字游戏直接输入数字，24 点输入算式，猜词用 /guess 词语。'
+        Note '/stop 房主结束本局，成员退出本局并保留聊天。'
         ShowBoard
     }
     function ShowBoard {
@@ -661,14 +769,26 @@
     }
     function ReadBoard($wire){
         if($wire -eq '-'){
+            $live.sittingOut=$false
             if($live.board){$live.finished=[DateTime]::UtcNow}
             $live.board=$null
+            $live.soup=$null
             return
         }
+        if($live.sittingOut){return}
         if($wire -cmatch '^([a-f0-9]{32}):(bomb|31|math|24|head|soup):([a-f0-9]{32}|\*):([0-9]{1,3}):([0-9]{1,3}):(.{1,1100})$'){
             $live.board=@{seq=$Matches[1];mode=$Matches[2];turn=$Matches[3];low=[int]$Matches[4];high=[int]$Matches[5];hint=($Matches[6] -replace $bad)}
             ShowBoard
         }
+    }
+    function StopGame {
+        if(!$live.board){Note '当前没有游戏。';return}
+        if($owner){PublishRound $null ('房主结束了游戏。'+(RevealRound));return}
+        $seq=$live.board.seq
+        ReadBoard '-'
+        $live.sittingOut=$true
+        Note '你已退出本局，仍在聊天室。'
+        try{SendChat withdraw $seq}catch{Note '退出通知未送达，请提醒房主结束本局。'}
     }
     function PublishRound($r,$news){
         $b=$null
@@ -679,7 +799,16 @@
                 if($live.board){$b.seq=$live.board.seq}
             }
         }
-        try{SendChat board ((BoardWire $b)+[char]9+$news)}catch{Note '游戏更新未确认，输入 /sync 重新同步。';return}
+        # Always honor a local stop, even when the relay rejects the broadcast.
+        if(!$b){
+            $live.round=$null
+            ReadBoard '-'
+        }
+        try{SendChat board ((BoardWire $b)+[char]9+$news)}catch{
+            if(!$b){Note '本机已结束游戏，通知未确认。网络恢复后用 /sync 同步，其他人也可用 /stop 退出。'}
+            else{Note '游戏更新未确认，输入 /sync 重新同步。'}
+            return
+        }
         $live.round=$r
         $live.board=$b
         if(!$b){$live.finished=[DateTime]::UtcNow}
@@ -786,7 +915,7 @@
         $kind=$msg.kind
         $value=$msg.text
         if($kind -eq 'leave'){RemovePerson $peer '退出了房间';return}
-        if($kind -notin 'say','hello','here','roster','pulse','rename','play','board','check','answer','soup'){return}
+        if($kind -notin 'say','hello','here','roster','pulse','rename','play','board','check','answer','soup','withdraw'){return}
         $old=$live.members[$peer]
         $live.members[$peer]=@{nick=$msg.who;at=[DateTime]::UtcNow}
         $changed=!$old
@@ -815,6 +944,12 @@
             }
         }
         if($changed){ListPeople}
+        if($kind -eq 'withdraw' -and $owner -and $live.round -and $value -ceq $live.board.seq){
+            $mode=$live.round.mode
+            if($live.members.Count -le 2 -or ($mode -eq 'soup' -and $live.board.turn -eq $peer) -or ($mode -in 'bomb','31','head' -and $live.round.players -contains $peer)){
+                PublishRound $null ((Label $peer)+' 退出游戏，本局结束。')
+            }else{Note ((Label $peer)+' 退出本局。')}
+        }
         if($kind -eq 'check' -and !$owner -and $peer -eq $live.leader){BeginCheck}
         if($kind -eq 'say'){PrintChat (Label $peer) ($value -replace $bad) $false}
         if($kind -eq 'soup' -and $value -cmatch '^([a-f0-9]{32}) (deal|ask|guess|reply|end) (.{1,420})$'){SoupEvent $peer $Matches[1] $Matches[2] $Matches[3]}
@@ -822,7 +957,11 @@
         if($kind -eq 'play' -and $owner -and $value -cmatch '^([a-f0-9]{32}) ([0-9]{1,3})$'){PlayMove $peer $Matches[1] ([int]$Matches[2])}
         if($kind -eq 'board' -and !$owner -and $peer -eq $live.leader){
             $fields=$value.Split([char]9)
-            if($fields.Count -eq 2){Note ($fields[1] -replace $bad);ReadBoard $fields[0]}
+            if($fields.Count -eq 2){
+                if($fields[1].StartsWith('游戏开始！')){$live.sittingOut=$false}
+                if(!$live.sittingOut){Note ($fields[1] -replace $bad)}
+                ReadBoard $fields[0]
+            }
         }
     }
     function BeginCheck {
@@ -888,12 +1027,12 @@
     $nextKey=$null
     $ctrlMode=[Console]::TreatControlCAsInput
     try{
-        if(!$lan -and $owner -and $PSVersionTable.PSEdition -eq 'Desktop'){
+        if(!$lan -and !$privateCloud -and $owner -and $PSVersionTable.PSEdition -eq 'Desktop'){
             $point=[Net.ServicePointManager]::FindServicePoint([uri]$url)
             $oldLimit=$point.ConnectionLimit
             $point.ConnectionLimit=[Math]::Max($oldLimit,6)
         }
-        if($lan){$req=OpenLink $url;$reader=$req.reader}
+        if($lan -or $privateCloud){$req=OpenLink $url;$reader=$req.reader}
         else{
             $req=[Net.WebRequest]::Create($url+'/json')
             $req.AllowAutoRedirect=$false
@@ -904,14 +1043,15 @@
         Banner
         if($owner){
             Note (OpenGate $owner.manual)
-            if($lan){Note "朋友选 4，输入 $lan 和六位码。/copy 复制六位码"}
+            if($privateCloud){Note '好友首次选 A 导入授权，以后选 2 输入六位码。部署者可用 /friend 1 复制授权。'}
+            elseif($lan){Note "朋友选 4，输入 $lan 和六位码。/copy 复制六位码"}
             elseif($url.StartsWith('https://ntfy.sh/')){Note '朋友运行同一命令，选择 2 加入。/copy 复制六位码'}
             else{Note "朋友选 5，填写 $relayBase 后选 2 加入。"}
         }else{SendChat hello '';Note '已加入房间，输入 /name 新昵称 可改名'}
         $connected=$true
         if($owner){ListPeople}
         $nextCheck=[DateTime]::UtcNow.AddSeconds(5)
-        $read=$reader.ReadLineAsync()
+        $read=if($privateCloud){NextPacket $req}else{$reader.ReadLineAsync()}
         # ReadKey preserves UTF-16 pairs. A key release can wake RawUI before
         # the next character, so keep that potentially blocking read off the receive loop.
         $keyboard=[PowerShell]::Create()
@@ -928,9 +1068,9 @@
                 if($notice){WipeLine;Note $notice;PromptLine}
             }
             if($read.IsCompleted){
-                $raw=$read.GetAwaiter().GetResult()
+                $raw=if($privateCloud){FinishPacket $req $read}else{$read.GetAwaiter().GetResult()}
                 if(!$raw){throw '断开'}
-                $read=$reader.ReadLineAsync()
+                $read=if($privateCloud){NextPacket $req}else{$reader.ReadLineAsync()}
                 $msg=ReceiveChat ($raw|ConvertFrom-Json).message
                 if($msg){
                     WipeLine
@@ -950,6 +1090,10 @@
             if($k.Key -eq 'Enter' -or $k.KeyChar -eq [char]13){
                 WipeLine
                 $line=$line.Trim()
+                if($line -match 'PSCF1\|' -or ($privateCloud -and $line.Contains($cloud.key))){
+                    Note '检测到私人授权，已阻止发送。'
+                    $line='';PromptLine;continue
+                }
                 if($line -in '/q','/quit'){break}
                 if($live.board.mode -eq 'head'){
                     if($line -match '^/ask\s+(.+)$'){$line='提问  '+$Matches[1]}
@@ -978,11 +1122,7 @@
                     else{Note '请先开始 24 点或我是谁。'}
                 }
                 elseif($live.board.mode -eq '24' -and $line -cmatch '^[0-9(][0-9 ()+*/×÷-]*$'){SubmitAnswer $id $live.board.seq $line}
-                elseif($line -eq '/stop'){
-                    if(!$owner){Note '只有房主可以结束游戏。'}
-                    elseif(!$live.board){Note '当前没有游戏。'}
-                    else{PublishRound $null ('房主结束了游戏。'+(RevealRound))}
-                }
+                elseif($line -eq '/stop'){StopGame}
                 elseif($line -match '^/play\s+([0-9]{1,3})$' -or ($live.board -and $line -match '^([0-9]{1,3})$')){
                     PlayMove $id $live.board.seq ([int]$Matches[1])
                 }
@@ -990,7 +1130,7 @@
                     Note '本局刚结束，数字未发送。'
                 }
                 elseif($line -eq '/help'){
-                    Note '/who 名单   /sync 同步   /game 游戏   /name 改名   /clear 清屏   /q 退出'
+                    Note '/who 名单   /sync 同步   /game 游戏   /stop 退出本局   /name 改名   /clear 清屏   /q 退出'
                     if($owner){Note (OwnerCommand '/help');Note '/check 核对在线名单（每人发送一次）'}
                 }
                 elseif($line -match '^/name(?:\s|$)'){
@@ -1008,8 +1148,15 @@
                 }
                 elseif($line){
                     if($line.StartsWith('//')){$line=$line.Substring(1)}
-                    if($utf.GetByteCount($line) -gt 2600 -or $line.Contains($key) -or $line -match 'PS[12]-[\w-]{26}|[\w-]{22}''\|%\{irm' -or ($owner -and $line -eq $owner.pin)){Note '消息过长或含邀请信息'}
-                    else{try{SendChat say $line;PrintChat '我' $line $true}catch{Note '发送未确认，请检查网络或中转额度。'}}
+                    if($utf.GetByteCount($line) -gt 2600 -or $line.Contains($key) -or $line -match 'PSCF1\|' -or $line -match 'PS[12]-[\w-]{26}|[\w-]{22}''\|%\{irm' -or ($owner -and $line -eq $owner.pin)){Note '消息过长或含邀请信息'}
+                    else{
+                        try{SendChat say $line;PrintChat '我' $line $true}catch{
+                            if($privateCloud){Note '私人中转发送失败，请检查网络和授权。'}
+                            elseif($lan){Note '直连发送失败，请检查与房主的连接。'}
+                            elseif($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 429){Note '中转限流或当日额度已用完，/stop 仍可退出本局。'}
+                            else{Note '发送未确认，请检查网络或中转额度。'}
+                        }
+                    }
                 }
                 $line=''
                 PromptLine
@@ -1025,7 +1172,7 @@
     }catch{
         if($connected){try{SendChat leave ''}catch{};$connected=$false}
         if($nextKey -and !$nextKey.IsCompleted){Write-Warning '已断开，按回车结束输入。';$null=$keyboard.EndInvoke($nextKey)}
-        if($lan){Write-Warning '直连已断开，请检查房主是否在线及组网连接。'}else{Write-Warning '连接或发送失败，请检查网络后重新加入'}
+        if($privateCloud){Write-Warning '私人中转连接中断。请核对授权和网络，未切换至公共中转。'}elseif($lan){Write-Warning '直连已断开，请检查房主是否在线及组网连接。'}else{Write-Warning '连接或发送失败，请检查网络后重新加入'}
         while((Read-Host '输入 /q 退出') -notin '/q','/quit'){}
     }finally{
         [Console]::TreatControlCAsInput=$ctrlMode
@@ -1033,12 +1180,12 @@
         if($keyboard){$keyboard.Dispose()}
         if($owner){CloseGate}
         if($point){$point.ConnectionLimit=$oldLimit}
-        if($lan){CloseLink $req}elseif($req){$req.Abort()}
+        if($lan -or $privateCloud){CloseLink $req}elseif($req){$req.Abort()}
         $mac.Dispose()
         $aes.Dispose()
         Write-Host '聊天结束，已返回 PowerShell'
     }
 # END INLINE GUEST
-} $address $encryption $authentication $quick $gate $privateIP
+} $address $encryption $authentication $quick $gate $privateIP ([bool]$cloud)
     } finally { StopHub $hub }
 } $_

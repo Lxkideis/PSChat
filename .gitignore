@@ -5,3 +5,9 @@
 旧版/
 .env*
 .local/
+.wrangler/
+node_modules/
+.dev.vars*
+*.private.json
+*.dpapi
+*.local.json
