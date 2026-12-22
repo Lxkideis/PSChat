@@ -1,6 +1,7 @@
 # Interactive test. Run in a Windows PowerShell or pwsh terminal.
 # Use "Guest" as nickname. Send one message, wait for the echo, then type /q.
-param([switch]$Inline,[switch]$Prompt)
+param([switch]$Inline,[switch]$Prompt,[switch]$LocalGuest)
+if ($LocalGuest) { $Prompt = $true }
 $ErrorActionPreference = 'Stop'
 $encoding = [Text.UTF8Encoding]::new($false)
 $start = [Diagnostics.ProcessStartInfo]::new()
@@ -21,20 +22,24 @@ try {
     do {
         $line = $process.StandardOutput.ReadLine()
         if ($null -eq $line) { throw 'No invitation' }
-        if ($line -cmatch 'PS2-[a-zA-Z0-9_-]{26}') { $testInvite = $Matches[0] }
-    } until ($line.StartsWith('& {') -or $line.StartsWith("'") -or $line.StartsWith('irm '))
+        if ($line -cmatch '\u516d\u4f4d\u9080\u8bf7\u7801  ([0-9]{6})') { $testInvite = $Matches[1] }
+        if ($line.StartsWith('& {') -or $line.StartsWith("'") -or $line.StartsWith('irm ')) { $command = $line }
+    } until ($command -and (!$Prompt -or $testInvite))
+    $line = $command
     if (!$Inline) {
-        $url = 'https://raw.githubusercontent.com/Lxkideis/PSChat/ab1dad20bcf/j'
+        $url = 'https://raw.githubusercontent.com/Lxkideis/PSChat/8ec845b47f6/j'
         $expected = "'|%{irm $url|iex}"
         if ($Prompt) {
-            $url = 'https://is.gd/pssay'
+            $url = 'https://is.gd/pssix'
             if ($line -cne "irm $url|iex" -or $line.Length -ne 27) { throw 'Unexpected short command' }
         } elseif (!$line.EndsWith($expected) -or $line.Length -ne 99 -or $line.Substring(0,23) -cnotmatch "^'[a-zA-Z0-9_-]{22}$") {
             throw 'Unexpected command'
         }
-        $remote = Invoke-RestMethod -Uri $url -TimeoutSec 20
         $local = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'j'))
-        if ($remote -cne $local.Replace("`r`n","`n")) { throw 'Public script differs from checked-in copy' }
+        if (!$LocalGuest) {
+            $remote = Invoke-RestMethod -Uri $url -TimeoutSec 20
+            if ($remote -cne $local.Replace("`r`n","`n")) { throw 'Public script differs from checked-in copy' }
+        }
         if ($Prompt) {
             # Supply the invitation locally instead of echoing the room secret.
             function Read-Host($Prompt) {
@@ -56,16 +61,21 @@ try {
     }
     Write-Host "Invitation matches local template ($($line.Length) chars)"
     $null = $worker.AddScript({
-        param($child)
+        param($child,$approve)
         while ($null -ne ($row = $child.StandardOutput.ReadLine())) {
+            if ($approve -and $row -cmatch '\u5165\u623f\u7533\u8bf7 ([A-F0-9]{8})') {
+                $child.StandardInput.WriteLine("/ok " + $Matches[1])
+                $approve = $false
+            }
             if ($row.Contains("Guest  >  ")) {
                 $child.StandardInput.WriteLine("echo OK")
                 return $row
             }
         }
-    }).AddArgument($process)
+    }).AddArgument($process).AddArgument([bool]$Prompt)
     $task = $worker.BeginInvoke()
-    & ([scriptblock]::Create($line))
+    if ($LocalGuest) { & ([scriptblock]::Create($local)) }
+    else { & ([scriptblock]::Create($line)) }
     if (!$task.IsCompleted) { throw 'No message from guest' }
     $worker.EndInvoke($task)
 } finally {

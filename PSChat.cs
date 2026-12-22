@@ -10,7 +10,9 @@ using System.Windows.Forms;
 
 internal static class PSChat
 {
-    const string Help = "/invite 短命令   /copy 邀请码   /direct 专属命令   /long 备用命令   /quit 退出";
+    const string Help = "/invite 短命令   /copy 六位码   /code 查看   /ok 批准   /key 长码   /quit 退出";
+    static Gate gate;
+    static string pin;
     static string server = "https://ntfy.sh";
     static Room room;
     static Relay relay;
@@ -151,7 +153,7 @@ internal static class PSChat
         else if (p[2] == "hello")
         {
             Info(who + " 加入了房间");
-            if ((DateTime.UtcNow - lastHello).TotalSeconds > 3)
+            if (gate != null && (DateTime.UtcNow - lastHello).TotalSeconds > 3)
             {
                 lastHello = DateTime.UtcNow;
                 QueueSend("here", p[0]);
@@ -168,7 +170,7 @@ internal static class PSChat
 
     static void CopyCode()
     {
-        try { Clipboard.SetText(room.Invite); Info("邀请码已复制，请私下发给好友。"); }
+        try { Clipboard.SetText(pin); Info("六位邀请码已复制，请私下发给好友。"); }
         catch (Exception) { Warn("无法写入剪贴板。输入 /code 查看邀请码。"); }
     }
 
@@ -177,7 +179,7 @@ internal static class PSChat
         try
         {
             Clipboard.SetText(Room.ShortLauncher);
-            Info("已复制 27 字符通用命令。先发送命令，再输入 /copy 私发邀请码。");
+            Info("已复制通用命令。先发送命令，再输入 /copy 私发六位邀请码。");
         }
         catch (Exception) { Warn("无法写入剪贴板。请复制下方命令，再用 /code 查看邀请码。"); }
         Print(Room.ShortLauncher, ConsoleColor.Cyan);
@@ -211,20 +213,25 @@ internal static class PSChat
         }
         while (true)
         {
-            Console.Write("  粘贴邀请码加入，直接回车新建房间 > ");
+            Console.Write("  输入六位邀请码或旧长码，直接回车新建房间 > ");
             string input = Console.ReadLine();
             if (input == null) return false;
             input = input.Trim();
             if (input == "")
             {
                 room = Room.Create();
-                Info("邀请码  " + room.Invite);
-                Info(server == "https://ntfy.sh" ? "用 /invite 复制通用短命令，再用 /copy 私发邀请码。" : "用 /long 复制自定义中转的入房命令。");
+                break;
+            }
+            if (Regex.IsMatch(input, @"\A[0-9]{6}\z"))
+            {
+                room = Gate.Join(server, input, Info);
+                if (room == null) { Warn("未收到批准，请核对六位码和房主在线状态后重试。"); continue; }
+                pin = input;
                 break;
             }
             room = Room.Parse(input);
             if (room != null) break;
-            Warn("请粘贴完整的 PS2- 或 PS1- 邀请码，区分大小写。");
+            Warn("请输入六位数字或完整的 PS2-、PS1- 长码。");
         }
         return true;
     }
@@ -253,12 +260,19 @@ internal static class PSChat
         }
         Print("\n  PSChat   /   小窗聊天", ConsoleColor.Green);
         Info("通过 " + server + " 中转加密消息，仅在线接收。");
-        if (!Setup()) return 0;
-        Info(Help);
-        Info("正在连接房间 " + room.Topic.Substring(5, 6) + " …");
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         ServicePointManager.DefaultConnectionLimit = 8;
         ServicePointManager.Expect100Continue = false;
+        if (!Setup()) return 0;
+        if (pin == null)
+        {
+            gate = new Gate(server, room, Info);
+            pin = gate.Pin;
+            Info(server == "https://ntfy.sh" ? "用 /invite 复制新版短命令，再用 /copy 私发六位邀请码。" : "使用相同中转的客户端可输入六位码；命令行访客请用 /long。");
+            gate.Start();
+        }
+        Info(Help);
+        Info("正在连接房间 " + room.Topic.Substring(5, 6) + " …");
         relay = new Relay(server + "/" + room.Topic, Warn, Receive, Connected);
         var sender = new Thread(SendLoop) { IsBackground = true };
         sender.Start();
@@ -278,11 +292,18 @@ internal static class PSChat
             if (text == "/inline") { Print(room.GuestCommand(server, true), ConsoleColor.Yellow); continue; }
             if (text == "/command") { Print(room.GuestCommand(server), ConsoleColor.Yellow); continue; }
             if (text == "/copy") { CopyCode(); continue; }
-            if (text == "/code") { Info("邀请码  " + room.Invite); continue; }
+            if (text == "/code") { Info("六位邀请码  " + pin); continue; }
+            if (text == "/key") { Info("长期密钥（可直接入房，请保密）  " + room.Invite); continue; }
+            if (text == "/ok" || text.StartsWith("/ok "))
+            {
+                if (gate == null) Warn("请让发起邀请的房主批准。");
+                else gate.Allow(text.Substring(3).Trim().ToUpperInvariant());
+                continue;
+            }
             if (text == "/clear") { lock (screen) { if (interactive) Console.Clear(); } continue; }
             if (text.StartsWith("//")) text = text.Substring(1);
             else if (text.StartsWith("/")) { Warn("未知命令。输入 /help 查看，发斜杠请用 // 开头。"); continue; }
-            if (text.Contains(room.Secret) || text.Contains(room.Topic)) { Warn("请通过其他私密渠道分享邀请。"); continue; }
+            if (text.Contains(room.Secret) || text.Contains(room.Topic) || text == pin) { Warn("请通过其他私密渠道分享邀请。"); continue; }
             if (Encoding.UTF8.GetByteCount(text) > 2600)
             {
                 Warn("单条消息最多 2600 个 UTF-8 字节，请拆开发送。");

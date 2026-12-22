@@ -85,6 +85,31 @@ internal sealed class Relay
             return (Notice)serializer.ReadObject(buffer);
     }
 
+    internal void Exchange(string request, Action sent, Func<string,bool> accept)
+    {
+        var req = Request(url + "/json");
+        req.ReadWriteTimeout = 100000;
+        try
+        {
+            using (var res = (HttpWebResponse)req.GetResponse())
+            using (var reader = new StreamReader(res.GetResponseStream(), Encoding.UTF8))
+            using (var deadline = new Timer(_ => req.Abort(), null, 95000, Timeout.Infinite))
+            {
+                if (res.StatusCode != HttpStatusCode.OK || Decode(reader.ReadLine()).Kind != "open") return;
+                string err = Post(request);
+                if (err != null) { log(err); return; }
+                sent();
+                string line;
+                while ((line = reader.ReadLine()) != null)
+                {
+                    var n = Decode(line);
+                    if (n != null && n.Kind == "message" && accept(n.Message)) return;
+                }
+            }
+        }
+        catch (Exception ex) { log("申请未完成：" + Reason(ex)); }
+    }
+
     internal void Listen()
     {
         int delay = 2;
